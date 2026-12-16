@@ -116,9 +116,9 @@ func (r *Repository) DeleteSession(ctx context.Context, userID, sessionID string
 
 func (r *Repository) ListMessages(ctx context.Context, userID, sessionID string, limit int) ([]ChatMessage, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, session_id::text, user_id::text, role, content, tool_calls, created_at
+		SELECT id, session_id::text, user_id::text, role, COALESCE(provider, ''), content, tool_calls, created_at
 		FROM (
-			SELECT id, session_id, user_id, role, content, tool_calls, created_at
+			SELECT id, session_id, user_id, role, provider, content, tool_calls, created_at
 			FROM chat_messages
 			WHERE user_id = $1 AND session_id = $2::uuid
 			ORDER BY created_at DESC, id DESC
@@ -136,7 +136,7 @@ func (r *Repository) ListMessages(ctx context.Context, userID, sessionID string,
 	for rows.Next() {
 		var m ChatMessage
 		var tcRaw []byte
-		if err := rows.Scan(&m.ID, &m.SessionID, &m.UserID, &m.Role, &m.Content, &tcRaw, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.SessionID, &m.UserID, &m.Role, &m.Provider, &m.Content, &tcRaw, &m.CreatedAt); err != nil {
 			return nil, err
 		}
 		if len(tcRaw) > 0 {
@@ -147,7 +147,7 @@ func (r *Repository) ListMessages(ctx context.Context, userID, sessionID string,
 	return msgs, rows.Err()
 }
 
-func (r *Repository) InsertMessage(ctx context.Context, sessionID, userID, role, content string, toolCalls []ToolCallSummary) (*ChatMessage, error) {
+func (r *Repository) InsertMessage(ctx context.Context, sessionID, userID, role, provider, content string, toolCalls []ToolCallSummary) (*ChatMessage, error) {
 	var tcArg any
 	if len(toolCalls) > 0 {
 		raw, err := json.Marshal(toolCalls)
@@ -160,11 +160,11 @@ func (r *Repository) InsertMessage(ctx context.Context, sessionID, userID, role,
 	var m ChatMessage
 	var tcOut []byte
 	err := r.db.QueryRowContext(ctx, `
-		INSERT INTO chat_messages (session_id, user_id, role, content, tool_calls)
-		VALUES ($1::uuid, $2::uuid, $3, $4, $5)
-		RETURNING id, session_id::text, user_id::text, role, content, tool_calls, created_at`,
-		sessionID, userID, role, content, tcArg,
-	).Scan(&m.ID, &m.SessionID, &m.UserID, &m.Role, &m.Content, &tcOut, &m.CreatedAt)
+		INSERT INTO chat_messages (session_id, user_id, role, provider, content, tool_calls)
+		VALUES ($1::uuid, $2::uuid, $3, NULLIF($4, ''), $5, $6)
+		RETURNING id, session_id::text, user_id::text, role, COALESCE(provider, ''), content, tool_calls, created_at`,
+		sessionID, userID, role, strings.TrimSpace(provider), content, tcArg,
+	).Scan(&m.ID, &m.SessionID, &m.UserID, &m.Role, &m.Provider, &m.Content, &tcOut, &m.CreatedAt)
 	if err != nil {
 		return nil, err
 	}

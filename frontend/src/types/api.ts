@@ -35,6 +35,14 @@ export interface Milestone {
   target_body_fat_pct?: number | null;
 }
 
+export type AIMode = 'dual' | 'fallback' | 'gemini' | 'cloudflare';
+export type AIProvider = 'gemini' | 'cloudflare';
+
+export interface AIProvidersAvailable {
+  gemini: boolean;
+  cloudflare: boolean;
+}
+
 export interface UserSettings {
   user_id: string;
   sex: string | null;
@@ -54,6 +62,8 @@ export interface UserSettings {
   reminders_enabled: boolean;
   reminders_paused_until: string | null;
   reminder_config: Record<string, unknown>;
+  ai_mode: AIMode;
+  ai_providers_available?: AIProvidersAvailable;
   updated_at: string;
 }
 
@@ -224,12 +234,24 @@ export interface MealAnalysisResult {
   notes: string;
 }
 
+export interface MealProviderAnalysis {
+  provider: string;
+  label: string;
+  model?: string;
+  analysis?: MealAnalysisResult;
+  raw_json?: unknown;
+  error?: string;
+}
+
 export interface AnalyzeMealResponse {
   suggested_meal_type: MealType;
   photo_key?: string;
   photo_url?: string;
+  ai_mode?: AIMode;
+  provider?: string;
   analysis: MealAnalysisResult;
   raw_json: unknown;
+  results?: MealProviderAnalysis[];
 }
 
 export interface UpdateMealPayload {
@@ -423,10 +445,21 @@ export interface BodyProgressAIResult {
   report_markdown: string;
 }
 
+export interface BodyProviderAnalysis {
+  provider: string;
+  label: string;
+  model?: string;
+  analysis?: BodyProgressAIResult;
+  error?: string;
+}
+
 export interface BodyAnalyzeResponse {
   mode: 'day0' | 'short' | 'full';
+  ai_mode?: AIMode;
+  provider?: string;
   metric: BodyMetric;
   analysis: BodyProgressAIResult;
+  results?: BodyProviderAnalysis[];
 }
 
 export interface ChatSession {
@@ -449,6 +482,7 @@ export interface ChatMessage {
   session_id: string;
   user_id: string;
   role: 'user' | 'assistant' | 'tool';
+  provider?: string;
   content: string;
   tool_calls?: ChatToolCall[];
   created_at: string;

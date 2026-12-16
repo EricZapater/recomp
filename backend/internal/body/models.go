@@ -50,9 +50,21 @@ type BodyMetricsListResponse struct {
 	InitialBodyFatPct *float64             `json:"initial_body_fat_pct"`
 }
 
+// BodyProviderAnalysis holds one provider's result (or error) from a visual body progress review.
+type BodyProviderAnalysis struct {
+	Provider string                `json:"provider"`
+	Label    string                `json:"label"`
+	Model    string                `json:"model,omitempty"`
+	Analysis *BodyProgressAIResult `json:"analysis,omitempty"`
+	Error    string                `json:"error,omitempty"`
+}
+
 // BodyAnalyzeResponse is returned by POST /api/body-metrics/analyze.
 type BodyAnalyzeResponse struct {
-	Mode     string               `json:"mode"`
-	Metric   *BodyMetric          `json:"metric"`
-	Analysis BodyProgressAIResult `json:"analysis"`
+	Mode     string                 `json:"mode"`
+	AIMode   string                 `json:"ai_mode"`
+	Provider string                 `json:"provider"`
+	Metric   *BodyMetric            `json:"metric"`
+	Analysis BodyProgressAIResult   `json:"analysis"`
+	Results  []BodyProviderAnalysis `json:"results,omitempty"`
 }

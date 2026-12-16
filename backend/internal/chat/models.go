@@ -28,6 +28,7 @@ type ChatMessage struct {
 	SessionID string            `json:"session_id"`
 	UserID    string            `json:"user_id"`
 	Role      string            `json:"role"`
+	Provider  string            `json:"provider,omitempty"`
 	Content   string            `json:"content"`
 	ToolCalls []ToolCallSummary `json:"tool_calls,omitempty"`
 	CreatedAt time.Time         `json:"created_at"`

@@ -16,27 +16,35 @@ type Milestone struct {
 	TargetBodyFat *float64 `json:"target_body_fat_pct,omitempty"`
 }
 
+// AIProvidersAvailable tells the frontend which AI providers are configured on the server.
+type AIProvidersAvailable struct {
+	Gemini     bool `json:"gemini"`
+	Cloudflare bool `json:"cloudflare"`
+}
+
 // UserSettings mirrors the user_settings table.
 type UserSettings struct {
-	UserID                 string          `json:"user_id"`
-	Sex                    *string         `json:"sex"`
-	Age                    *int            `json:"age"`
-	HeightCM               *int            `json:"height_cm"`
-	InitialWeightKG        *float64        `json:"initial_weight_kg"`
-	InitialBodyFatPct      *float64        `json:"initial_body_fat_pct"`
-	GoalSummary            *string         `json:"goal_summary"`
-	Milestones             []Milestone     `json:"milestones"`
-	KcalTarget             int             `json:"kcal_target"`
-	ProteinGTarget         int             `json:"protein_g_target"`
-	CarbsGTarget           int             `json:"carbs_g_target"`
-	FatGTarget             int             `json:"fat_g_target"`
-	StepsTarget            int             `json:"steps_target"`
-	StrengthSessionsTarget int             `json:"strength_sessions_target"`
-	Timezone               string          `json:"timezone"`
-	RemindersEnabled       bool            `json:"reminders_enabled"`
-	RemindersPausedUntil   *string         `json:"reminders_paused_until"`
-	ReminderConfig         json.RawMessage `json:"reminder_config"`
-	UpdatedAt              time.Time       `json:"updated_at"`
+	UserID                 string                `json:"user_id"`
+	Sex                    *string               `json:"sex"`
+	Age                    *int                  `json:"age"`
+	HeightCM               *int                  `json:"height_cm"`
+	InitialWeightKG        *float64              `json:"initial_weight_kg"`
+	InitialBodyFatPct      *float64              `json:"initial_body_fat_pct"`
+	GoalSummary            *string               `json:"goal_summary"`
+	Milestones             []Milestone           `json:"milestones"`
+	KcalTarget             int                   `json:"kcal_target"`
+	ProteinGTarget         int                   `json:"protein_g_target"`
+	CarbsGTarget           int                   `json:"carbs_g_target"`
+	FatGTarget             int                   `json:"fat_g_target"`
+	StepsTarget            int                   `json:"steps_target"`
+	StrengthSessionsTarget int                   `json:"strength_sessions_target"`
+	Timezone               string                `json:"timezone"`
+	RemindersEnabled       bool                  `json:"reminders_enabled"`
+	RemindersPausedUntil   *string               `json:"reminders_paused_until"`
+	ReminderConfig         json.RawMessage       `json:"reminder_config"`
+	AIMode                 string                `json:"ai_mode"`
+	AIProvidersAvailable   *AIProvidersAvailable `json:"ai_providers_available,omitempty"`
+	UpdatedAt              time.Time             `json:"updated_at"`
 }
 
 // IntegrationsStatus exposes non-secret integration configuration and sync health.
@@ -78,7 +86,7 @@ func (r *Repository) GetSettings(ctx context.Context, userID string) (*UserSetti
 		       goal_summary, milestones, kcal_target, protein_g_target, carbs_g_target,
 		       fat_g_target, steps_target, strength_sessions_target, timezone,
 		       reminders_enabled, TO_CHAR(reminders_paused_until, 'YYYY-MM-DD'),
-		       reminder_config, updated_at
+		       reminder_config, ai_mode, updated_at
 		FROM user_settings
 		WHERE user_id = $1`,
 		userID,
@@ -86,7 +94,7 @@ func (r *Repository) GetSettings(ctx context.Context, userID string) (*UserSetti
 		&s.UserID, &sex, &age, &height, &initWeight, &initFat,
 		&goalSummary, &milestonesRaw, &s.KcalTarget, &s.ProteinGTarget, &s.CarbsGTarget,
 		&s.FatGTarget, &s.StepsTarget, &s.StrengthSessionsTarget, &s.Timezone,
-		&s.RemindersEnabled, &pausedUntil, &reminderConfigRaw, &s.UpdatedAt,
+		&s.RemindersEnabled, &pausedUntil, &reminderConfigRaw, &s.AIMode, &s.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -138,17 +146,22 @@ func (r *Repository) UpsertSettings(ctx context.Context, s *UserSettings) (*User
 		reminderConfig = json.RawMessage(`{}`)
 	}
 
+	aiMode := s.AIMode
+	if aiMode == "" {
+		aiMode = "dual"
+	}
+
 	_, err = r.db.ExecContext(ctx, `
 		INSERT INTO user_settings (
 			user_id, sex, age, height_cm, initial_weight_kg, initial_body_fat_pct,
 			goal_summary, milestones, kcal_target, protein_g_target, carbs_g_target,
 			fat_g_target, steps_target, strength_sessions_target, timezone,
-			reminders_enabled, reminders_paused_until, reminder_config, updated_at
+			reminders_enabled, reminders_paused_until, reminder_config, ai_mode, updated_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8, $9, $10, $11,
 			$12, $13, $14, $15,
-			$16, NULLIF($17, '')::date, $18, NOW()
+			$16, NULLIF($17, '')::date, $18, $19, NOW()
 		)
 		ON CONFLICT (user_id) DO UPDATE SET
 			sex = EXCLUDED.sex,
@@ -168,11 +181,12 @@ func (r *Repository) UpsertSettings(ctx context.Context, s *UserSettings) (*User
 			reminders_enabled = EXCLUDED.reminders_enabled,
 			reminders_paused_until = EXCLUDED.reminders_paused_until,
 			reminder_config = EXCLUDED.reminder_config,
+			ai_mode = EXCLUDED.ai_mode,
 			updated_at = NOW()`,
 		s.UserID, s.Sex, s.Age, s.HeightCM, s.InitialWeightKG, s.InitialBodyFatPct,
 		s.GoalSummary, milestonesJSON, s.KcalTarget, s.ProteinGTarget, s.CarbsGTarget,
 		s.FatGTarget, s.StepsTarget, s.StrengthSessionsTarget, s.Timezone,
-		s.RemindersEnabled, nullableDateString(s.RemindersPausedUntil), reminderConfig,
+		s.RemindersEnabled, nullableDateString(s.RemindersPausedUntil), reminderConfig, aiMode,
 	)
 	if err != nil {
 		return nil, err

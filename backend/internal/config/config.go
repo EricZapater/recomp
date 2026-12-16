@@ -25,10 +25,15 @@ type Config struct {
 	AdminEmail         string
 	AdminPassword      string
 	AdminName          string
-	GeminiAPIKey       string
-	GeminiMealModel    string
-	GeminiProgressModel string
-	GeminiCoachModel   string
+	GeminiAPIKey            string
+	GeminiMealModel         string
+	GeminiProgressModel     string
+	GeminiCoachModel        string
+	CloudflareAccountID     string
+	CloudflareAIAPIToken    string
+	CloudflareMealModel     string
+	CloudflareProgressModel string
+	CloudflareCoachModel    string
 	GarminWorkerURL    string
 	GarminWorkerSecret string
 	R2AccessKeyID      string
@@ -93,10 +98,15 @@ func Load() *Config {
 		AdminEmail:          strings.TrimSpace(os.Getenv("ADMIN_EMAIL")),
 		AdminPassword:       strings.TrimSpace(os.Getenv("ADMIN_PASSWORD")),
 		AdminName:           envOr("ADMIN_NAME", "Master"),
-		GeminiAPIKey:        strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),
-		GeminiMealModel:     envOr("GEMINI_MEAL_MODEL", "gemini-3.5-flash-lite"),
-		GeminiProgressModel: envOr("GEMINI_PROGRESS_MODEL", "gemini-3.5-flash-lite"),
-		GeminiCoachModel:    envOr("GEMINI_COACH_MODEL", "gemini-3.5-flash-lite"),
+		GeminiAPIKey:            strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),
+		GeminiMealModel:         envOr("GEMINI_MEAL_MODEL", "gemini-3.5-flash-lite"),
+		GeminiProgressModel:     envOr("GEMINI_PROGRESS_MODEL", "gemini-3.5-flash-lite"),
+		GeminiCoachModel:        envOr("GEMINI_COACH_MODEL", "gemini-3.5-flash-lite"),
+		CloudflareAccountID:     envOr("CLOUDFLARE_ACCOUNT_ID", strings.TrimSpace(os.Getenv("R2_ACCOUNT_ID"))),
+		CloudflareAIAPIToken:    strings.TrimSpace(os.Getenv("CLOUDFLARE_AI_API_TOKEN")),
+		CloudflareMealModel:     envOr("CLOUDFLARE_MEAL_MODEL", "@cf/meta/llama-4-scout-17b-16e-instruct"),
+		CloudflareProgressModel: envOr("CLOUDFLARE_PROGRESS_MODEL", "@cf/meta/llama-4-scout-17b-16e-instruct"),
+		CloudflareCoachModel:    envOr("CLOUDFLARE_COACH_MODEL", "@cf/meta/llama-4-scout-17b-16e-instruct"),
 		GarminWorkerURL:     envOr("GARMIN_WORKER_URL", "http://recomp-garmin-worker:8001"),
 		GarminWorkerSecret:  strings.TrimSpace(os.Getenv("GARMIN_WORKER_SECRET")),
 		R2AccessKeyID:       strings.TrimSpace(os.Getenv("R2_ACCESS_KEY_ID")),

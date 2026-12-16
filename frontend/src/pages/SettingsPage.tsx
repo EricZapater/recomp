@@ -10,7 +10,7 @@ import {
   updateSettings,
 } from '../api/settings';
 import { useAuthStore } from '../store/authStore';
-import type { IntegrationsStatus, UserSettings } from '../types/api';
+import type { AIMode, IntegrationsStatus, UserSettings } from '../types/api';
 import {
   detectPushEnvironment,
   getActiveBrowserSubscription,
@@ -57,6 +57,7 @@ export function SettingsPage() {
   const [lunchTime, setLunchTime] = useState('15:30');
   const [neatTime, setNeatTime] = useState('19:30');
   const [dinnerTime, setDinnerTime] = useState('21:30');
+  const [aiMode, setAiMode] = useState<AIMode>('dual');
   const [savingSettings, setSavingSettings] = useState(false);
 
   // Web Push & PWA state
@@ -109,6 +110,7 @@ export function SettingsPage() {
     setLunchTime(typeof rc.lunch_time === 'string' && rc.lunch_time ? rc.lunch_time : '15:30');
     setNeatTime(typeof rc.neat_time === 'string' && rc.neat_time ? rc.neat_time : '19:30');
     setDinnerTime(typeof rc.dinner_time === 'string' && rc.dinner_time ? rc.dinner_time : '21:30');
+    setAiMode(s.ai_mode || 'dual');
   };
 
   const refreshPushState = async () => {
@@ -180,6 +182,7 @@ export function SettingsPage() {
           neat_time: neatTime,
           dinner_time: dinnerTime,
         },
+        ai_mode: aiMode,
       });
       hydrateSettingsForm(updated);
       setFeedback({ type: 'ok', text: 'Configuració i objectius desats correctament.' });
@@ -523,7 +526,7 @@ export function SettingsPage() {
             {showCustomTimes ? <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
             <span>Personalitzar horaris dels recordatoris</span>
           </button>
-          {showCustomTimes && (
+            {showCustomTimes && (
             <div className="mt-3 grid grid-cols-2 gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3 sm:grid-cols-3">
               <div>
                 <label htmlFor="rc-weigh" className="mb-1 block text-[11px] text-slate-400">Pesatge (Dll/Dc/Dv/Dg)</label>
@@ -551,6 +554,46 @@ export function SettingsPage() {
               </div>
             </div>
           )}
+        </div>
+
+        {/* Proveïdor d'IA */}
+        <div className="space-y-2 border-t border-slate-800 pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="set-ai-mode" className="text-sm font-medium text-white">
+              Proveïdor d&apos;IA (plats, revisió visual i Coach)
+            </label>
+            <div className="flex items-center gap-1.5 text-[11px]">
+              <span
+                className={`rounded-full px-2 py-0.5 font-medium ${
+                  settings?.ai_providers_available?.gemini
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : 'bg-slate-800 text-slate-500'
+                }`}
+              >
+                Gemini {settings?.ai_providers_available?.gemini ? 'OK' : 'off'}
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 font-medium ${
+                  settings?.ai_providers_available?.cloudflare
+                    ? 'bg-amber-500/15 text-amber-300'
+                    : 'bg-slate-800 text-slate-500'
+                }`}
+              >
+                Cloudflare AI {settings?.ai_providers_available?.cloudflare ? 'OK' : 'off'}
+              </span>
+            </div>
+          </div>
+          <select
+            id="set-ai-mode"
+            value={aiMode}
+            onChange={(e) => setAiMode(e.target.value as AIMode)}
+            className="min-h-[42px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white"
+          >
+            <option value="dual">Dual: Gemini + Cloudflare alhora (una sota l&apos;altra)</option>
+            <option value="fallback">Automàtic: Gemini + fallback a Cloudflare si falla</option>
+            <option value="gemini">Només Gemini</option>
+            <option value="cloudflare">Només Cloudflare AI (Llama 4 Scout)</option>
+          </select>
         </div>
 
         <button

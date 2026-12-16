@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 
@@ -78,8 +79,9 @@ func (h *Handler) ListMessages(c *gin.Context) {
 }
 
 type sendMessageRequest struct {
-	Content string `json:"content" binding:"required"`
-	Retry   bool   `json:"retry"`
+	Content  string `json:"content" binding:"required"`
+	Retry    bool   `json:"retry"`
+	Provider string `json:"provider"`
 }
 
 func (h *Handler) StreamMessage(c *gin.Context) {
@@ -98,6 +100,7 @@ func (h *Handler) StreamMessage(c *gin.Context) {
 	c.Header("X-Accel-Buffering", "no")
 
 	flusher, hasFlusher := c.Writer.(http.Flusher)
+	var emitMu sync.Mutex
 	_, _ = fmt.Fprint(c.Writer, ": connected\n\n")
 	if hasFlusher {
 		flusher.Flush()
@@ -108,6 +111,8 @@ func (h *Handler) StreamMessage(c *gin.Context) {
 		if err != nil {
 			return err
 		}
+		emitMu.Lock()
+		defer emitMu.Unlock()
 		if _, err := fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", eventName, string(raw)); err != nil {
 			return err
 		}
@@ -117,7 +122,7 @@ func (h *Handler) StreamMessage(c *gin.Context) {
 		return nil
 	}
 
-	err := h.service.StreamMessage(c.Request.Context(), userID, sessionID, req.Content, req.Retry, emit)
+	err := h.service.StreamMessage(c.Request.Context(), userID, sessionID, req.Content, req.Retry, req.Provider, emit)
 	if err != nil {
 		msg := err.Error()
 		if errors.Is(err, gemini.ErrNotConfigured) {

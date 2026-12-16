@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"recomp/backend/internal/admin"
+	"recomp/backend/internal/ai"
 	"recomp/backend/internal/auth"
 	"recomp/backend/internal/body"
 	"recomp/backend/internal/chat"
@@ -47,6 +48,8 @@ func main() {
 	cipher := crypto.NewCipher(cfg.EncryptionKey)
 	st := storage.NewStorage(cfg)
 	geminiClient := gemini.NewClient(cfg.GeminiAPIKey)
+	cfClient := ai.NewCloudflareClient(cfg.CloudflareAccountID, cfg.CloudflareAIAPIToken)
+	aiRouter := ai.NewRouter(geminiClient, cfClient, cfg)
 
 	authRepo := auth.NewRepository(conn)
 	authService := auth.NewService(authRepo, cfg)
@@ -65,11 +68,11 @@ func main() {
 
 	nutritionRepo := nutrition.NewRepository(conn)
 	nutritionService := nutrition.NewService(nutritionRepo, st)
-	nutritionService.ConfigureAI(geminiClient, cfg.AssetsDir, cfg.GeminiMealModel)
+	nutritionService.ConfigureAI(aiRouter, cfg.AssetsDir)
 	nutritionHandler := nutrition.NewHandler(nutritionService)
 
 	bodyRepo := body.NewRepository(conn)
-	bodyService := body.NewService(bodyRepo, settingsRepo, st, geminiClient, cfg.AssetsDir, cfg.GeminiProgressModel)
+	bodyService := body.NewService(bodyRepo, settingsRepo, st, aiRouter, cfg.AssetsDir)
 	bodyHandler := body.NewHandler(bodyService)
 
 	dashboardRepo := dashboard.NewRepository(conn)
@@ -84,7 +87,7 @@ func main() {
 
 	chatRepo := chat.NewRepository(conn)
 	chatToolExec := chat.NewToolExecutor(conn, settingsRepo, dashboardService, nutritionService, workoutsService, bodyRepo)
-	chatService := chat.NewService(chatRepo, settingsRepo, chatToolExec, geminiClient, cfg.AssetsDir, cfg.GeminiCoachModel)
+	chatService := chat.NewService(chatRepo, settingsRepo, chatToolExec, aiRouter, cfg.AssetsDir)
 	chatHandler := chat.NewHandler(chatService)
 
 	mediaHandler := media.NewHandler(st)

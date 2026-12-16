@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"recomp/backend/internal/ai"
 	"recomp/backend/internal/gemini"
 	"recomp/backend/internal/storage"
 )
@@ -80,9 +81,8 @@ type DailyMealsResponse struct {
 type Service struct {
 	repo      *Repository
 	storage   *storage.Storage
-	gemini    *gemini.Client
+	aiRouter  *ai.Router
 	assetsDir string
-	mealModel string
 }
 
 // NewService creates a nutrition Service.
@@ -90,11 +90,10 @@ func NewService(repo *Repository, st *storage.Storage) *Service {
 	return &Service{repo: repo, storage: st}
 }
 
-// ConfigureAI attaches Gemini multimodal configuration for meal analysis.
-func (s *Service) ConfigureAI(g *gemini.Client, assetsDir, mealModel string) {
-	s.gemini = g
+// ConfigureAI attaches the unified AI Router configuration for meal analysis.
+func (s *Service) ConfigureAI(router *ai.Router, assetsDir string) {
+	s.aiRouter = router
 	s.assetsDir = assetsDir
-	s.mealModel = mealModel
 }
 
 func validateMacros(kcal int, p, c, f float64) error {
@@ -380,10 +379,14 @@ func (s *Service) CreateMeal(ctx context.Context, userID string, in CreateMealIn
 	return created, nil
 }
 
-// AnalyzeMeal processes an optional food photo and/or text description via Gemini multimodal.
+// AnalyzeMeal processes an optional food photo and/or text description via configured AI providers.
 func (s *Service) AnalyzeMeal(ctx context.Context, userID, description, mealType string, imageReader io.Reader) (*AnalyzeMealResponse, error) {
-	if s.gemini == nil || !s.gemini.IsConfigured() {
+	if s.aiRouter == nil {
 		return nil, gemini.ErrNotConfigured
+	}
+	aiMode := ai.NormalizeMode(s.repo.GetUserAIMode(ctx, userID))
+	if _, err := s.aiRouter.ResolveProviders(aiMode); err != nil {
+		return nil, err
 	}
 	cleanDesc := strings.TrimSpace(description)
 	if imageReader == nil && cleanDesc == "" {
@@ -427,14 +430,43 @@ func (s *Service) AnalyzeMeal(ctx context.Context, userID, description, mealType
 		return nil, fmt.Errorf("error carregant esquema meal_analysis_schema.json: %w", err)
 	}
 
-	rawJSON, err := s.gemini.GenerateStructuredJSON(ctx, s.mealModel, string(promptBytes), parts, json.RawMessage(schemaBytes))
+	outcomes, err := s.aiRouter.RunStructured(ctx, aiMode, "meal", string(promptBytes), parts, json.RawMessage(schemaBytes))
 	if err != nil {
 		return nil, err
 	}
 
-	var analysis MealAnalysisResult
-	if err := json.Unmarshal(rawJSON, &analysis); err != nil {
-		return nil, fmt.Errorf("error parsejant resultat nutricional de Gemini: %w", err)
+	results := make([]MealProviderAnalysis, 0, len(outcomes))
+	var primaryProvider string
+	var primaryAnalysis MealAnalysisResult
+	var primaryRaw json.RawMessage
+	hasPrimary := false
+
+	for _, out := range outcomes {
+		entry := MealProviderAnalysis{
+			Provider: out.Provider,
+			Label:    out.Label,
+			Model:    out.Model,
+			RawJSON:  out.RawJSON,
+			Error:    out.Error,
+		}
+		if out.Error == "" && len(out.RawJSON) > 0 {
+			var parsed MealAnalysisResult
+			if uErr := json.Unmarshal(out.RawJSON, &parsed); uErr != nil {
+				entry.Error = fmt.Sprintf("error parsejant resultat nutricional de %s: %v", out.Label, uErr)
+			} else {
+				entry.Analysis = &parsed
+				if !hasPrimary {
+					hasPrimary = true
+					primaryProvider = out.Provider
+					primaryAnalysis = parsed
+					primaryRaw = out.RawJSON
+				}
+			}
+		}
+		results = append(results, entry)
+	}
+	if !hasPrimary {
+		return nil, fmt.Errorf("cap proveïdor d'IA ha retornat un resultat nutricional vàlid")
 	}
 
 	suggestedType := strings.TrimSpace(mealType)
@@ -448,8 +480,11 @@ func (s *Service) AnalyzeMeal(ctx context.Context, userID, description, mealType
 		SuggestedMealType: suggestedType,
 		PhotoKey:          photoKeyPtr,
 		PhotoURL:          photoURLPtr,
-		Analysis:          analysis,
-		RawJSON:           rawJSON,
+		AIMode:            aiMode,
+		Provider:          primaryProvider,
+		Analysis:          primaryAnalysis,
+		RawJSON:           primaryRaw,
+		Results:           results,
 	}, nil
 }
 

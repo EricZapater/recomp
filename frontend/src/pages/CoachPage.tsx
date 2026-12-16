@@ -16,6 +16,32 @@ const QUICK_CHIPS = [
   'Com va el meu progrés corporal?',
 ];
 
+interface ProviderStreamState {
+  label: string;
+  text: string;
+  tools: ChatToolCall[];
+  activeToolLabel: string | null;
+}
+
+interface ProviderErrorState {
+  label: string;
+  error: string;
+  content: string;
+}
+
+function providerBadgeStyle(provider?: string): { label: string; cls: string } {
+  if (provider === 'cloudflare') {
+    return {
+      label: 'Cloudflare AI',
+      cls: 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30',
+    };
+  }
+  return {
+    label: 'Gemini',
+    cls: 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30',
+  };
+}
+
 export function CoachPage() {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -23,9 +49,8 @@ export function CoachPage() {
   const [loading, setLoading] = useState(true);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
-  const [streamingText, setStreamingText] = useState('');
-  const [streamingTools, setStreamingTools] = useState<ChatToolCall[]>([]);
-  const [activeToolLabel, setActiveToolLabel] = useState<string | null>(null);
+  const [streamingByProvider, setStreamingByProvider] = useState<Record<string, ProviderStreamState>>({});
+  const [providerErrors, setProviderErrors] = useState<Record<string, ProviderErrorState>>({});
   const [error, setError] = useState<string | null>(null);
   const [failedMessage, setFailedMessage] = useState<string | null>(null);
 
@@ -37,7 +62,7 @@ export function CoachPage() {
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages, streamingText, activeToolLabel]);
+  }, [messages, streamingByProvider, providerErrors]);
 
   const loadMessages = useCallback(async (sid: string) => {
     const msgs = await listChatMessages(sid);
@@ -76,6 +101,7 @@ export function CoachPage() {
     setActiveSessionId(sid);
     setError(null);
     setFailedMessage(null);
+    setProviderErrors({});
     try {
       await loadMessages(sid);
     } catch (err) {
@@ -87,13 +113,14 @@ export function CoachPage() {
     if (streaming) return;
     setError(null);
     setFailedMessage(null);
+    setProviderErrors({});
     try {
       const created = await createChatSession('Nova conversa');
       setSessions((prev) => [created, ...prev]);
       setActiveSessionId(created.id);
       setMessages([]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No s\'ha pogut crear conversa');
+      setError(err instanceof Error ? err.message : "No s'ha pogut crear conversa");
     }
   };
 
@@ -101,6 +128,7 @@ export function CoachPage() {
     if (!activeSessionId || streaming) return;
     setError(null);
     setFailedMessage(null);
+    setProviderErrors({});
     try {
       await deleteChatSession(activeSessionId);
       const remaining = sessions.filter((s) => s.id !== activeSessionId);
@@ -119,25 +147,40 @@ export function CoachPage() {
     }
   };
 
-  const sendText = async (rawText: string, options?: { retry?: boolean }) => {
+  const sendText = async (rawText: string, options?: { retry?: boolean; provider?: string }) => {
     const content = rawText.trim();
     if (!content || !activeSessionId || streaming) return;
     const isRetry = Boolean(options?.retry);
+    const targetProvider = options?.provider;
 
     setError(null);
     setFailedMessage(null);
+    if (targetProvider) {
+      setProviderErrors((prev) => {
+        const next = { ...prev };
+        delete next[targetProvider];
+        return next;
+      });
+    } else {
+      setProviderErrors({});
+    }
+
     if (!isRetry) {
       setInput('');
     }
     setStreaming(true);
-    setStreamingText('');
-    setStreamingTools([]);
-    setActiveToolLabel(null);
+    setStreamingByProvider({});
 
     setMessages((prev) => {
-      const last = prev[prev.length - 1];
-      if (isRetry && last && last.role === 'user' && last.content.trim() === content) {
-        return prev;
+      if (isRetry) {
+        // Skip adding duplicate optimistic user message if already present near the end
+        for (let i = prev.length - 1; i >= 0; i -= 1) {
+          const m = prev[i];
+          if (m.role === 'user' && m.content.trim() === content) {
+            return prev;
+          }
+          if (m.role === 'user') break;
+        }
       }
       const optimisticUserMsg: ChatMessage = {
         id: Date.now(),
@@ -155,39 +198,123 @@ export function CoachPage() {
         activeSessionId,
         content,
         {
+          onProviderStart: (ev) => {
+            setStreamingByProvider((prev) => ({
+              ...prev,
+              [ev.provider]: {
+                label: ev.provider_label,
+                text: '',
+                tools: [],
+                activeToolLabel: null,
+              },
+            }));
+          },
           onToolStart: (ev) => {
-            setActiveToolLabel(ev.label);
+            setStreamingByProvider((prev) => {
+              const cur = prev[ev.provider] ?? {
+                label: ev.provider_label,
+                text: '',
+                tools: [],
+                activeToolLabel: null,
+              };
+              return {
+                ...prev,
+                [ev.provider]: { ...cur, activeToolLabel: ev.label },
+              };
+            });
           },
           onToolEnd: (ev) => {
-            setActiveToolLabel(null);
-            setStreamingTools((prev) => [...prev, { name: ev.name, label: ev.label, ok: ev.ok }]);
+            setStreamingByProvider((prev) => {
+              const cur = prev[ev.provider] ?? {
+                label: ev.provider_label,
+                text: '',
+                tools: [],
+                activeToolLabel: null,
+              };
+              return {
+                ...prev,
+                [ev.provider]: {
+                  ...cur,
+                  activeToolLabel: null,
+                  tools: [...cur.tools, { name: ev.name, label: ev.label, ok: ev.ok }],
+                },
+              };
+            });
           },
-          onDelta: (txt) => {
-            setStreamingText((prev) => prev + txt);
+          onDelta: (ev) => {
+            setStreamingByProvider((prev) => {
+              const cur = prev[ev.provider] ?? {
+                label: ev.provider_label,
+                text: '',
+                tools: [],
+                activeToolLabel: null,
+              };
+              return {
+                ...prev,
+                [ev.provider]: { ...cur, text: cur.text + ev.text },
+              };
+            });
           },
-          onDone: (ev) => {
-            setMessages((prev) => [...prev, ev.message]);
+          onProviderDone: (ev) => {
+            setMessages((prev) => {
+              if (prev.some((m) => m.id === ev.message.id)) return prev;
+              return [...prev, ev.message];
+            });
             setSessions((prev) =>
               prev.map((s) => (s.id === activeSessionId ? { ...s, title: ev.session_title } : s)),
             );
-            setStreamingText('');
-            setStreamingTools([]);
-            setActiveToolLabel(null);
+            setStreamingByProvider((prev) => {
+              const next = { ...prev };
+              delete next[ev.provider];
+              return next;
+            });
+          },
+          onProviderError: (ev) => {
+            setStreamingByProvider((prev) => {
+              const next = { ...prev };
+              delete next[ev.provider];
+              return next;
+            });
+            setProviderErrors((prev) => ({
+              ...prev,
+              [ev.provider]: { label: ev.provider_label, error: ev.error, content },
+            }));
+          },
+          onDone: (ev) => {
+            if (ev.session_title) {
+              setSessions((prev) =>
+                prev.map((s) => (s.id === activeSessionId ? { ...s, title: ev.session_title } : s)),
+              );
+            }
+            const doneList = ev.messages ?? (ev.message ? [ev.message] : []);
+            if (doneList.length > 0) {
+              setMessages((prev) => {
+                const next = [...prev];
+                for (const dm of doneList) {
+                  if (!next.some((m) => m.id === dm.id)) {
+                    next.push(dm);
+                  }
+                }
+                return next;
+              });
+            }
+            setStreamingByProvider({});
             setFailedMessage(null);
           },
           onError: (msg) => {
             setError(msg);
             setFailedMessage(content);
+            setStreamingByProvider({});
           },
         },
-        { retry: isRetry },
+        { retry: isRetry, provider: targetProvider },
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error comunicant amb el Coach');
       setFailedMessage(content);
     } finally {
       setStreaming(false);
-      setActiveToolLabel(null);
+      setStreamingByProvider({});
     }
   };
 
@@ -202,6 +329,9 @@ export function CoachPage() {
       void sendText(input);
     }
   };
+
+  const streamingEntries = Object.entries(streamingByProvider);
+  const errorEntries = Object.entries(providerErrors);
 
   return (
     <div className="flex h-[calc(100dvh-10.5rem)] flex-col gap-3 sm:h-[calc(100dvh-8rem)]">
@@ -305,26 +435,31 @@ export function CoachPage() {
             {messages.map((m, idx) => {
               const isUser = m.role === 'user';
               const isUnansweredLastUser = isUser && idx === messages.length - 1 && !streaming;
+              const badge = !isUser ? providerBadgeStyle(m.provider) : null;
               return (
                 <div key={m.id} className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
                   <div
-                    className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-sm ${
+                    className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-sm ${
                       isUser
                         ? 'bg-emerald-500 text-slate-950 font-medium'
                         : 'border border-slate-800 bg-slate-950/80 text-slate-100'
                     }`}
                   >
-                    {!isUser && m.tool_calls && m.tool_calls.length > 0 && (
-                      <div className="mb-2 flex flex-wrap gap-1">
-                        {m.tool_calls.map((tc, tcIdx) => (
-                          <span
-                            key={`${tc.name}-${tcIdx}`}
-                            className="inline-flex items-center gap-1 rounded-full bg-slate-800/90 px-2 py-0.5 text-[10px] text-emerald-300"
-                          >
-                            <Wrench className="h-2.5 w-2.5" aria-hidden="true" />
-                            {tc.name}
-                          </span>
-                        ))}
+                    {badge && (
+                      <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                        <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${badge.cls}`}>
+                          {badge.label}
+                        </span>
+                        {m.tool_calls &&
+                          m.tool_calls.map((tc, tcIdx) => (
+                            <span
+                              key={`${tc.name}-${tcIdx}`}
+                              className="inline-flex items-center gap-1 rounded-full bg-slate-800/90 px-2 py-0.5 text-[10px] text-emerald-300"
+                            >
+                              <Wrench className="h-2.5 w-2.5" aria-hidden="true" />
+                              {tc.name}
+                            </span>
+                          ))}
                       </div>
                     )}
                     <div className="whitespace-pre-wrap leading-relaxed">{m.content}</div>
@@ -343,12 +478,27 @@ export function CoachPage() {
               );
             })}
 
-            {streaming && (
+            {streaming && streamingEntries.length === 0 && (
               <div className="flex justify-start">
-                <div className="max-w-[88%] rounded-2xl border border-slate-800 bg-slate-950/80 px-3.5 py-2.5 text-sm text-slate-100">
-                  {streamingTools.length > 0 && (
-                    <div className="mb-2 flex flex-wrap gap-1">
-                      {streamingTools.map((tc, idx) => (
+                <div className="rounded-2xl border border-slate-800 bg-slate-950/80 px-3.5 py-2.5 text-xs text-slate-400">
+                  <div className="inline-flex items-center gap-1.5">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    <span>Connectant amb la IA...</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {streamingEntries.map(([prov, st]) => {
+              const badge = providerBadgeStyle(prov);
+              return (
+                <div key={`stream-${prov}`} className="flex justify-start">
+                  <div className="w-full max-w-[92%] rounded-2xl border border-slate-800 bg-slate-950/80 px-3.5 py-2.5 text-sm text-slate-100">
+                    <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                      <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${badge.cls}`}>
+                        {st.label || badge.label}
+                      </span>
+                      {st.tools.map((tc, idx) => (
                         <span
                           key={`${tc.name}-${idx}`}
                           className="inline-flex items-center gap-1 rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-emerald-300"
@@ -358,26 +508,51 @@ export function CoachPage() {
                         </span>
                       ))}
                     </div>
-                  )}
 
-                  {activeToolLabel && (
-                    <div className="mb-2 inline-flex items-center gap-1.5 text-xs text-emerald-300">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      <span>{activeToolLabel}</span>
-                    </div>
-                  )}
+                    {st.activeToolLabel && (
+                      <div className="mb-2 inline-flex items-center gap-1.5 text-xs text-emerald-300">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        <span>{st.activeToolLabel}</span>
+                      </div>
+                    )}
 
-                  {streamingText ? (
-                    <div className="whitespace-pre-wrap leading-relaxed">{streamingText}</div>
-                  ) : !activeToolLabel ? (
-                    <div className="inline-flex items-center gap-1.5 text-xs text-slate-400">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      <span>Pensant...</span>
-                    </div>
-                  ) : null}
+                    {st.text ? (
+                      <div className="whitespace-pre-wrap leading-relaxed">{st.text}</div>
+                    ) : !st.activeToolLabel ? (
+                      <div className="inline-flex items-center gap-1.5 text-xs text-slate-400">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        <span>Pensant...</span>
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })}
+
+            {errorEntries.map(([prov, errInfo]) => {
+              const badge = providerBadgeStyle(prov);
+              return (
+                <div key={`err-${prov}`} className="flex justify-start">
+                  <div className="w-full max-w-[92%] rounded-2xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${badge.cls}`}>
+                        {errInfo.label}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={streaming}
+                        onClick={() => void sendText(errInfo.content, { retry: true, provider: prov })}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-400/50 bg-rose-500/20 px-2.5 py-1 text-[11px] font-semibold text-rose-100 hover:bg-rose-500/30 disabled:opacity-40"
+                      >
+                        <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                        <span>Reenviar a {errInfo.label}</span>
+                      </button>
+                    </div>
+                    <p>{errInfo.error}</p>
+                  </div>
+                </div>
+              );
+            })}
           </>
         )}
         <div ref={bottomRef} />

@@ -8,7 +8,7 @@ import {
 } from '../api/body';
 import { TrendCharts } from '../components/progress/TrendCharts';
 import { VisualComparator } from '../components/progress/VisualComparator';
-import type { BodyAnalyzeResponse, BodyMetricsResponse } from '../types/api';
+import type { BodyAnalyzeResponse, BodyMetricsResponse, BodyProviderAnalysis } from '../types/api';
 import { getTodayLocalISO } from '../utils/dates';
 
 type TabKey = 'charts' | 'compare' | 'history';
@@ -38,6 +38,8 @@ export function ProgressPage() {
   const [sideFile, setSideFile] = useState<File | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [latestAnalysis, setLatestAnalysis] = useState<BodyAnalyzeResponse | null>(null);
+  const [selectedProvider, setSelectedProvider] = useState<string>('gemini');
+  const [savingChoice, setSavingChoice] = useState(false);
   const [expandedReportDate, setExpandedReportDate] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -99,6 +101,7 @@ export function ProgressPage() {
 
       const res = await analyzeBodyProgress(fd);
       setLatestAnalysis(res);
+      setSelectedProvider(res.provider || 'gemini');
       setFrontFile(null);
       setSideFile(null);
       await load();
@@ -110,6 +113,28 @@ export function ProgressPage() {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error en l\'anàlisi visual' });
     } finally {
       setAnalyzing(false);
+    }
+  };
+
+  const handleUseProviderBodyEstimate = async (pr: BodyProviderAnalysis) => {
+    if (!latestAnalysis || !pr.analysis) return;
+    setSavingChoice(true);
+    setFeedback(null);
+    try {
+      await upsertBodyMetric(latestAnalysis.metric.recorded_at, {
+        body_fat_est_pct: pr.analysis.estimated_body_fat_pct,
+        body_fat_range: pr.analysis.body_fat_range,
+      });
+      setSelectedProvider(pr.provider);
+      await load();
+      setFeedback({
+        type: 'ok',
+        text: `Estimació de ${pr.label} (${pr.analysis.estimated_body_fat_pct}%) desada com a principal.`,
+      });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error actualitzant estimació' });
+    } finally {
+      setSavingChoice(false);
     }
   };
 
@@ -210,7 +235,7 @@ export function ProgressPage() {
         <form onSubmit={handleVisualAnalyze} className="space-y-3 rounded-2xl border border-emerald-500/40 bg-slate-900/80 p-4">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
             <Sparkles className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-            <h2>Revisió visual amb Gemini ({recDate})</h2>
+            <h2>Revisió visual amb IA ({recDate})</h2>
           </div>
           <p className="text-xs text-slate-400">
             Puja foto frontal i/o lateral (es redimensionen a 1024px i es desen al teu bucket privat).
@@ -244,24 +269,97 @@ export function ProgressPage() {
             disabled={analyzing || (!frontFile && !sideFile)}
             className="min-h-[44px] w-full rounded-xl bg-emerald-500 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
           >
-            {analyzing ? 'Pujant i analitzant amb Gemini...' : 'Analitzar composició corporal'}
+            {analyzing ? 'Pujant i analitzant amb IA...' : 'Analitzar composició corporal'}
           </button>
         </form>
       )}
 
       {latestAnalysis && (
-        <section className="space-y-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4">
+        <section className="space-y-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
               {MODE_LABELS[latestAnalysis.mode]}
             </span>
-            <span className="text-sm font-bold text-white">
-              {latestAnalysis.analysis.estimated_body_fat_pct}% ({latestAnalysis.analysis.body_fat_range})
-            </span>
           </div>
-          <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-200">
-            {latestAnalysis.analysis.report_markdown}
-          </pre>
+
+          {(() => {
+            const providerResults: BodyProviderAnalysis[] =
+              latestAnalysis.results && latestAnalysis.results.length > 0
+                ? latestAnalysis.results
+                : [
+                    {
+                      provider: latestAnalysis.provider || 'gemini',
+                      label: latestAnalysis.provider === 'cloudflare' ? 'Cloudflare AI' : 'Gemini',
+                      analysis: latestAnalysis.analysis,
+                    },
+                  ];
+            const validCount = providerResults.filter((r) => Boolean(r.analysis)).length;
+
+            return (
+              <div className="space-y-3">
+                {providerResults.map((pr) => {
+                  const isCF = pr.provider === 'cloudflare';
+                  const badgeCls = isCF
+                    ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30'
+                    : 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30';
+                  const isSelected = selectedProvider === pr.provider;
+
+                  if (pr.error || !pr.analysis) {
+                    return (
+                      <div
+                        key={pr.provider}
+                        className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200"
+                      >
+                        <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeCls}`}>
+                          {pr.label}
+                        </span>
+                        <p className="mt-1.5">{pr.error || 'Sense resposta'}</p>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={pr.provider}
+                      className={`space-y-2 rounded-xl border p-3.5 ${
+                        isSelected
+                          ? 'border-emerald-500/50 bg-slate-950/90'
+                          : 'border-slate-800 bg-slate-950/60'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeCls}`}>
+                            {pr.label}
+                          </span>
+                          <span className="text-sm font-bold text-white">
+                            {pr.analysis.estimated_body_fat_pct}% ({pr.analysis.body_fat_range})
+                          </span>
+                        </div>
+                        {validCount >= 2 && (
+                          <button
+                            type="button"
+                            disabled={savingChoice}
+                            onClick={() => void handleUseProviderBodyEstimate(pr)}
+                            className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-50 ${
+                              isSelected
+                                ? 'bg-emerald-500 text-slate-950'
+                                : 'border border-slate-700 bg-slate-900 text-slate-200 hover:border-emerald-500/50'
+                            }`}
+                          >
+                            {isSelected ? 'Principal' : 'Desar aquesta com a principal'}
+                          </button>
+                        )}
+                      </div>
+                      <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-200">
+                        {pr.analysis.report_markdown}
+                      </pre>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </section>
       )}
 

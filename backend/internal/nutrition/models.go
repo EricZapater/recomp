@@ -75,13 +75,26 @@ type MealAnalysisResult struct {
 	Notes       string             `json:"notes"`
 }
 
+// MealProviderAnalysis represents one AI provider's result (or error) for a meal analysis request.
+type MealProviderAnalysis struct {
+	Provider string              `json:"provider"`
+	Label    string              `json:"label"`
+	Model    string              `json:"model,omitempty"`
+	Analysis *MealAnalysisResult `json:"analysis,omitempty"`
+	RawJSON  json.RawMessage     `json:"raw_json,omitempty"`
+	Error    string              `json:"error,omitempty"`
+}
+
 // AnalyzeMealResponse is returned by POST /api/meals/analyze.
 type AnalyzeMealResponse struct {
-	SuggestedMealType string             `json:"suggested_meal_type"`
-	PhotoKey          *string            `json:"photo_key,omitempty"`
-	PhotoURL          *string            `json:"photo_url,omitempty"`
-	Analysis          MealAnalysisResult `json:"analysis"`
-	RawJSON           json.RawMessage    `json:"raw_json"`
+	SuggestedMealType string                 `json:"suggested_meal_type"`
+	PhotoKey          *string                `json:"photo_key,omitempty"`
+	PhotoURL          *string                `json:"photo_url,omitempty"`
+	AIMode            string                 `json:"ai_mode"`
+	Provider          string                 `json:"provider"`
+	Analysis          MealAnalysisResult     `json:"analysis"`
+	RawJSON           json.RawMessage        `json:"raw_json"`
+	Results           []MealProviderAnalysis `json:"results,omitempty"`
 }
 
 // RecentMeal summarizes a deduplicated meal logged in recent days for 1-tap cloning.

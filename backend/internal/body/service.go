@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"recomp/backend/internal/ai"
 	"recomp/backend/internal/gemini"
 	"recomp/backend/internal/nutrition"
 	"recomp/backend/internal/settings"
@@ -29,14 +30,13 @@ type UpsertMetricInput struct {
 	Notes         *string  `json:"notes"`
 }
 
-// Service implements body metrics tracking and Gemini visual progress analysis.
+// Service implements body metrics tracking and multi-provider visual progress analysis.
 type Service struct {
-	repo          *Repository
-	settingsRepo  *settings.Repository
-	storage       *storage.Storage
-	gemini        *gemini.Client
-	assetsDir     string
-	progressModel string
+	repo         *Repository
+	settingsRepo *settings.Repository
+	storage      *storage.Storage
+	aiRouter     *ai.Router
+	assetsDir    string
 }
 
 // NewService creates a body Service.
@@ -44,17 +44,15 @@ func NewService(
 	repo *Repository,
 	settingsRepo *settings.Repository,
 	st *storage.Storage,
-	g *gemini.Client,
+	aiRouter *ai.Router,
 	assetsDir string,
-	progressModel string,
 ) *Service {
 	return &Service{
-		repo:          repo,
-		settingsRepo:  settingsRepo,
-		storage:       st,
-		gemini:        g,
-		assetsDir:     assetsDir,
-		progressModel: progressModel,
+		repo:         repo,
+		settingsRepo: settingsRepo,
+		storage:      st,
+		aiRouter:     aiRouter,
+		assetsDir:    assetsDir,
 	}
 }
 
@@ -189,12 +187,16 @@ func (s *Service) AnalyzeProgress(
 	frontReader io.Reader,
 	sideReader io.Reader,
 ) (*BodyAnalyzeResponse, error) {
-	if s.gemini == nil || !s.gemini.IsConfigured() {
+	if s.aiRouter == nil {
 		return nil, gemini.ErrNotConfigured
 	}
 
 	userCfg, err := s.settingsRepo.GetSettings(ctx, userID)
 	if err != nil {
+		return nil, err
+	}
+	aiMode := ai.NormalizeMode(userCfg.AIMode)
+	if _, err := s.aiRouter.ResolveProviders(aiMode); err != nil {
 		return nil, err
 	}
 	loc := nutrition.LoadUserLocation(userCfg.Timezone)
@@ -361,22 +363,55 @@ func (s *Service) AnalyzeProgress(
 		return nil, fmt.Errorf("error carregant esquema body_progress_schema.json: %w", err)
 	}
 
-	rawAI, err := s.gemini.GenerateStructuredJSON(ctx, s.progressModel, string(promptBytes), parts, json.RawMessage(schemaBytes))
+	outcomes, err := s.aiRouter.RunStructured(ctx, aiMode, "progress", string(promptBytes), parts, json.RawMessage(schemaBytes))
 	if err != nil {
 		return nil, err
 	}
 
-	var aiRes BodyProgressAIResult
-	if err := json.Unmarshal(rawAI, &aiRes); err != nil {
-		return nil, fmt.Errorf("error parsejant resposta d'anàlisi visual: %w", err)
+	results := make([]BodyProviderAnalysis, 0, len(outcomes))
+	var primaryProvider string
+	var primaryRes BodyProgressAIResult
+	hasPrimary := false
+	var combinedReports []string
+
+	for _, out := range outcomes {
+		entry := BodyProviderAnalysis{
+			Provider: out.Provider,
+			Label:    out.Label,
+			Model:    out.Model,
+			Error:    out.Error,
+		}
+		if out.Error == "" && len(out.RawJSON) > 0 {
+			var parsed BodyProgressAIResult
+			if uErr := json.Unmarshal(out.RawJSON, &parsed); uErr != nil {
+				entry.Error = fmt.Sprintf("error parsejant resposta visual de %s: %v", out.Label, uErr)
+			} else {
+				entry.Analysis = &parsed
+				if !hasPrimary {
+					hasPrimary = true
+					primaryProvider = out.Provider
+					primaryRes = parsed
+				}
+				combinedReports = append(combinedReports, fmt.Sprintf("### %s (%.1f%% · %s)\n%s", out.Label, parsed.EstimatedBodyFatPct, parsed.BodyFatRange, parsed.ReportMarkdown))
+			}
+		}
+		results = append(results, entry)
+	}
+	if !hasPrimary {
+		return nil, fmt.Errorf("cap proveïdor d'IA ha retornat un informe visual vàlid")
+	}
+
+	savedMarkdown := primaryRes.ReportMarkdown
+	if len(combinedReports) > 1 {
+		savedMarkdown = strings.Join(combinedReports, "\n\n---\n\n")
 	}
 
 	updated, err := s.repo.UpsertMetric(ctx, BodyMetric{
 		UserID:           userID,
 		RecordedAt:       normDate,
-		BodyFatEstPct:    &aiRes.EstimatedBodyFatPct,
-		BodyFatRange:     &aiRes.BodyFatRange,
-		AIVisualAnalysis: &aiRes.ReportMarkdown,
+		BodyFatEstPct:    &primaryRes.EstimatedBodyFatPct,
+		BodyFatRange:     &primaryRes.BodyFatRange,
+		AIVisualAnalysis: &savedMarkdown,
 	})
 	if err != nil {
 		return nil, err
@@ -386,7 +421,10 @@ func (s *Service) AnalyzeProgress(
 	s.attachPresignedURLs(ctx, list)
 	return &BodyAnalyzeResponse{
 		Mode:     mode,
+		AIMode:   aiMode,
+		Provider: primaryProvider,
 		Metric:   &list[0],
-		Analysis: aiRes,
+		Analysis: primaryRes,
+		Results:  results,
 	}, nil
 }

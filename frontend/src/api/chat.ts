@@ -26,11 +26,19 @@ export async function listChatMessages(sessionId: string): Promise<ChatMessage[]
   return res.messages;
 }
 
+export interface ProviderEventBase {
+  provider: string;
+  provider_label: string;
+}
+
 export interface StreamChatCallbacks {
-  onToolStart?: (ev: { name: string; label: string }) => void;
-  onToolEnd?: (ev: { name: string; label: string; ok: boolean }) => void;
-  onDelta?: (text: string) => void;
-  onDone?: (ev: { message: ChatMessage; session_title: string }) => void;
+  onProviderStart?: (ev: ProviderEventBase) => void;
+  onToolStart?: (ev: ProviderEventBase & { name: string; label: string }) => void;
+  onToolEnd?: (ev: ProviderEventBase & { name: string; label: string; ok: boolean }) => void;
+  onDelta?: (ev: ProviderEventBase & { text: string }) => void;
+  onProviderDone?: (ev: ProviderEventBase & { message: ChatMessage; session_title: string }) => void;
+  onProviderError?: (ev: ProviderEventBase & { error: string }) => void;
+  onDone?: (ev: { session_title: string; messages?: ChatMessage[]; message?: ChatMessage }) => void;
   onError?: (message: string) => void;
 }
 
@@ -38,12 +46,16 @@ export async function streamChatMessage(
   sessionId: string,
   content: string,
   callbacks: StreamChatCallbacks,
-  options?: { retry?: boolean },
+  options?: { retry?: boolean; provider?: string },
 ): Promise<void> {
   const resp = await apiFetchResponse(`/api/chat/sessions/${encodeURIComponent(sessionId)}/messages`, {
     method: 'POST',
     headers: { Accept: 'text/event-stream' },
-    body: JSON.stringify({ content, retry: Boolean(options?.retry) }),
+    body: JSON.stringify({
+      content,
+      retry: Boolean(options?.retry),
+      provider: options?.provider ?? '',
+    }),
   });
 
   if (!resp.body) {
@@ -76,15 +88,51 @@ export async function streamChatMessage(
       return;
     }
 
-    if (eventName === 'tool_start') {
-      callbacks.onToolStart?.(parsed as { name: string; label: string });
+    const provider = typeof parsed.provider === 'string' ? parsed.provider : 'gemini';
+    const providerLabel =
+      typeof parsed.provider_label === 'string'
+        ? parsed.provider_label
+        : provider === 'cloudflare'
+          ? 'Cloudflare AI'
+          : 'Gemini';
+
+    if (eventName === 'provider_start') {
+      callbacks.onProviderStart?.({ provider, provider_label: providerLabel });
+    } else if (eventName === 'tool_start') {
+      callbacks.onToolStart?.({
+        provider,
+        provider_label: providerLabel,
+        name: String(parsed.name ?? ''),
+        label: String(parsed.label ?? ''),
+      });
     } else if (eventName === 'tool_end') {
-      callbacks.onToolEnd?.(parsed as { name: string; label: string; ok: boolean });
+      callbacks.onToolEnd?.({
+        provider,
+        provider_label: providerLabel,
+        name: String(parsed.name ?? ''),
+        label: String(parsed.label ?? ''),
+        ok: Boolean(parsed.ok),
+      });
     } else if (eventName === 'delta') {
       const txt = typeof parsed.text === 'string' ? parsed.text : '';
-      if (txt) callbacks.onDelta?.(txt);
+      if (txt) {
+        callbacks.onDelta?.({ provider, provider_label: providerLabel, text: txt });
+      }
+    } else if (eventName === 'provider_done') {
+      callbacks.onProviderDone?.({
+        provider,
+        provider_label: providerLabel,
+        message: parsed.message as ChatMessage,
+        session_title: String(parsed.session_title ?? ''),
+      });
+    } else if (eventName === 'provider_error') {
+      callbacks.onProviderError?.({
+        provider,
+        provider_label: providerLabel,
+        error: typeof parsed.error === 'string' ? parsed.error : 'Error del proveïdor IA',
+      });
     } else if (eventName === 'done') {
-      callbacks.onDone?.(parsed as { message: ChatMessage; session_title: string });
+      callbacks.onDone?.(parsed as { session_title: string; messages?: ChatMessage[]; message?: ChatMessage });
     } else if (eventName === 'error') {
       const msg = typeof parsed.error === 'string' ? parsed.error : 'Error del Coach IA';
       callbacks.onError?.(msg);

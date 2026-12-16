@@ -34,6 +34,15 @@ func (r *Repository) GetUserTimezone(ctx context.Context, userID string) string 
 	return tz
 }
 
+func (r *Repository) GetUserAIMode(ctx context.Context, userID string) string {
+	var mode string
+	err := r.db.QueryRowContext(ctx, `SELECT ai_mode FROM user_settings WHERE user_id = $1`, userID).Scan(&mode)
+	if err != nil || strings.TrimSpace(mode) == "" {
+		return "dual"
+	}
+	return mode
+}
+
 // --- Meal Templates ---
 
 func (r *Repository) ListTemplates(ctx context.Context, userID, mealType string, includeInactive bool) ([]MealTemplate, error) {

@@ -6,6 +6,7 @@ import type {
   AnalyzeMealResponse,
   CreateMealPayload,
   Meal,
+  MealProviderAnalysis,
   MealType,
   RecentMeal,
   UpdateMealPayload,
@@ -49,6 +50,7 @@ export function MealsDiaryTab({
   const [analyzing, setAnalyzing] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiResult, setAiResult] = useState<AnalyzeMealResponse | null>(null);
+  const [selectedAIProvider, setSelectedAIProvider] = useState<string>('gemini');
   const [aiConfirmType, setAiConfirmType] = useState<MealType>(() => suggestMealTypeForNow());
   const [aiConfirmTime, setAiConfirmTime] = useState(() => currentTimeHHMM());
   const [aiConfirmDesc, setAiConfirmDesc] = useState('');
@@ -86,6 +88,37 @@ export function MealsDiaryTab({
     setAiPreviewUrl(file ? URL.createObjectURL(file) : null);
   };
 
+  const applyMealEstimation = (providerKey: string, analysis: AnalyzeMealResponse['analysis']) => {
+    setSelectedAIProvider(providerKey);
+    setAiConfirmDesc(analysis.meal_summary);
+    setAiConfirmKcal(String(analysis.totals.kcal));
+    setAiConfirmProt(String(analysis.totals.protein_g));
+    setAiConfirmCarbs(String(analysis.totals.carbs_g));
+    setAiConfirmFat(String(analysis.totals.fat_g));
+  };
+
+  const applyAverageEstimation = (validResults: MealProviderAnalysis[]) => {
+    if (validResults.length === 0) return;
+    const count = validResults.length;
+    let sumKcal = 0;
+    let sumProt = 0;
+    let sumCarbs = 0;
+    let sumFat = 0;
+    for (const r of validResults) {
+      if (!r.analysis) continue;
+      sumKcal += r.analysis.totals.kcal;
+      sumProt += r.analysis.totals.protein_g;
+      sumCarbs += r.analysis.totals.carbs_g;
+      sumFat += r.analysis.totals.fat_g;
+    }
+    setSelectedAIProvider('average');
+    setAiConfirmDesc(validResults[0].analysis?.meal_summary ?? '');
+    setAiConfirmKcal(String(Math.round(sumKcal / count)));
+    setAiConfirmProt(String(Math.round((sumProt / count) * 10) / 10));
+    setAiConfirmCarbs(String(Math.round((sumCarbs / count) * 10) / 10));
+    setAiConfirmFat(String(Math.round((sumFat / count) * 10) / 10));
+  };
+
   const handleAnalyzeSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setAiError(null);
@@ -100,13 +133,9 @@ export function MealsDiaryTab({
       setAiResult(res);
       setAiConfirmType(res.suggested_meal_type);
       setAiConfirmTime(currentTimeHHMM());
-      setAiConfirmDesc(res.analysis.meal_summary);
-      setAiConfirmKcal(String(res.analysis.totals.kcal));
-      setAiConfirmProt(String(res.analysis.totals.protein_g));
-      setAiConfirmCarbs(String(res.analysis.totals.carbs_g));
-      setAiConfirmFat(String(res.analysis.totals.fat_g));
+      applyMealEstimation(res.provider || 'gemini', res.analysis);
     } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Error analitzant amb Gemini');
+      setAiError(err instanceof Error ? err.message : 'Error analitzant amb la IA');
     } finally {
       setAnalyzing(false);
     }
@@ -117,6 +146,8 @@ export function MealsDiaryTab({
     if (!aiResult) return;
     setSubmitting(true);
     try {
+      const chosenResult = aiResult.results?.find((r) => r.provider === selectedAIProvider);
+      const rawJSON = chosenResult?.raw_json ?? aiResult.raw_json;
       await onCreateMeal({
         eaten_at: buildEatenAtRFC3339(selectedDate, aiConfirmTime),
         meal_type: aiConfirmType,
@@ -126,7 +157,7 @@ export function MealsDiaryTab({
         protein_g: Number(aiConfirmProt) || 0,
         carbs_g: Number(aiConfirmCarbs) || 0,
         fat_g: Number(aiConfirmFat) || 0,
-        ai_raw_json: aiResult.raw_json,
+        ai_raw_json: rawJSON,
         is_verified: true,
       });
       setAiResult(null);
@@ -284,11 +315,11 @@ export function MealsDiaryTab({
         </button>
       </div>
 
-      {/* Gemini AI Meal Analyzer */}
+      {/* AI Meal Analyzer */}
       {showAIForm && (
         <section className="space-y-3 rounded-2xl border border-emerald-500/40 bg-slate-900/80 p-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-white">Analitzar àpat amb Gemini</h2>
+            <h2 className="text-sm font-semibold text-white">Analitzar àpat amb IA</h2>
             {aiResult && (
               <button
                 type="button"
@@ -348,47 +379,139 @@ export function MealsDiaryTab({
                 disabled={analyzing || (!aiFile && !aiText.trim())}
                 className="min-h-[44px] w-full rounded-xl bg-emerald-500 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
               >
-                {analyzing ? 'Analitzant amb Gemini...' : 'Analitzar amb Gemini'}
+                {analyzing ? 'Analitzant amb la IA...' : 'Analitzar amb IA'}
               </button>
             </form>
           ) : (
             <form onSubmit={handleConfirmAISave} className="space-y-3">
-              <div className="flex items-start justify-between gap-2 rounded-xl bg-slate-950/70 p-3">
-                <div>
-                  <span
-                    className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                      aiResult.analysis.confidence === 'high'
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : aiResult.analysis.confidence === 'medium'
-                          ? 'bg-sky-500/20 text-sky-300'
-                          : 'bg-amber-500/20 text-amber-300'
-                    }`}
-                  >
-                    Confiança: {aiResult.analysis.confidence}
-                  </span>
-                  {aiResult.analysis.notes && (
-                    <p className="mt-1.5 text-xs text-slate-300">{aiResult.analysis.notes}</p>
-                  )}
-                </div>
-                {aiResult.photo_url && (
+              {aiResult.photo_url && (
+                <div className="flex items-center gap-3 rounded-xl bg-slate-950/70 p-2.5">
                   <AuthImage
                     src={aiResult.photo_url}
                     alt="Foto analitzada"
                     className="h-14 w-14 shrink-0 rounded-lg object-cover"
                   />
-                )}
-              </div>
-
-              {aiResult.analysis.items.length > 0 && (
-                <ul className="space-y-1 rounded-xl border border-slate-800 bg-slate-950/40 p-2.5 text-xs text-slate-300">
-                  {aiResult.analysis.items.map((it, idx) => (
-                    <li key={idx} className="flex justify-between gap-2">
-                      <span>{it.name} ({it.estimated_grams}g)</span>
-                      <span className="shrink-0 tabular-nums text-slate-400">{it.kcal} kcal</span>
-                    </li>
-                  ))}
-                </ul>
+                  <div className="text-xs text-slate-300">
+                    Revisa o tria l&apos;estimació que vulguis desar abans de confirmar.
+                  </div>
+                </div>
               )}
+
+              {(() => {
+                const providerResults: MealProviderAnalysis[] =
+                  aiResult.results && aiResult.results.length > 0
+                    ? aiResult.results
+                    : [
+                        {
+                          provider: aiResult.provider || 'gemini',
+                          label: aiResult.provider === 'cloudflare' ? 'Cloudflare AI' : 'Gemini',
+                          analysis: aiResult.analysis,
+                          raw_json: aiResult.raw_json,
+                        },
+                      ];
+                const validResults = providerResults.filter((r) => Boolean(r.analysis));
+
+                return (
+                  <div className="space-y-2.5">
+                    {validResults.length >= 2 && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => applyAverageEstimation(validResults)}
+                          className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                            selectedAIProvider === 'average'
+                              ? 'bg-emerald-500 text-slate-950'
+                              : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                          }`}
+                        >
+                          Usar mitjana ({validResults.length} IAs)
+                        </button>
+                      </div>
+                    )}
+
+                    {providerResults.map((pr) => {
+                      const isCF = pr.provider === 'cloudflare';
+                      const badgeCls = isCF
+                        ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30'
+                        : 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30';
+                      const isSelected = selectedAIProvider === pr.provider;
+
+                      if (pr.error || !pr.analysis) {
+                        return (
+                          <div
+                            key={pr.provider}
+                            className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200"
+                          >
+                            <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeCls}`}>
+                              {pr.label}
+                            </span>
+                            <p className="mt-1.5">{pr.error || 'Sense resposta'}</p>
+                          </div>
+                        );
+                      }
+
+                      const an = pr.analysis;
+                      return (
+                        <div
+                          key={pr.provider}
+                          className={`space-y-2 rounded-xl border p-3 ${
+                            isSelected
+                              ? 'border-emerald-500/60 bg-slate-950/90'
+                              : 'border-slate-800 bg-slate-950/50'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeCls}`}>
+                                {pr.label}
+                              </span>
+                              <span
+                                className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                                  an.confidence === 'high'
+                                    ? 'bg-emerald-500/20 text-emerald-300'
+                                    : an.confidence === 'medium'
+                                      ? 'bg-sky-500/20 text-sky-300'
+                                      : 'bg-amber-500/20 text-amber-300'
+                                }`}
+                              >
+                                {an.confidence}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => applyMealEstimation(pr.provider, an)}
+                              className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                                isSelected
+                                  ? 'bg-emerald-500 text-slate-950'
+                                  : 'border border-slate-700 bg-slate-900 text-slate-200 hover:border-emerald-500/50'
+                              }`}
+                            >
+                              {isSelected ? 'Seleccionada' : 'Usar aquesta estimació'}
+                            </button>
+                          </div>
+
+                          <p className="text-xs font-medium text-white">{an.meal_summary}</p>
+                          <p className="text-xs tabular-nums text-emerald-300">
+                            {an.totals.kcal} kcal · {an.totals.protein_g}g P · {an.totals.carbs_g}g C · {an.totals.fat_g}g G
+                          </p>
+                          {an.notes && <p className="text-[11px] text-slate-400">{an.notes}</p>}
+
+                          {an.items.length > 0 && (
+                            <ul className="space-y-1 border-t border-slate-800/80 pt-2 text-[11px] text-slate-300">
+                              {an.items.map((it, idx) => (
+                                <li key={idx} className="flex justify-between gap-2">
+                                  <span>{it.name} ({it.estimated_grams}g)</span>
+                                  <span className="shrink-0 tabular-nums text-slate-400">{it.kcal} kcal</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
 
               <div className="grid grid-cols-2 gap-3">
                 <div>

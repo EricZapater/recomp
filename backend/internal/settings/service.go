@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"recomp/backend/internal/ai"
 	"recomp/backend/internal/config"
 	"recomp/backend/internal/crypto"
 )
@@ -30,6 +31,7 @@ type UpdateSettingsInput struct {
 	RemindersEnabled       bool            `json:"reminders_enabled"`
 	RemindersPausedUntil   *string         `json:"reminders_paused_until"`
 	ReminderConfig         json.RawMessage `json:"reminder_config"`
+	AIMode                 string          `json:"ai_mode"`
 }
 
 // UpdateIntegrationsInput updates encrypted API keys and credentials for Hevy & Garmin.
@@ -43,22 +45,40 @@ type UpdateIntegrationsInput struct {
 
 // Service validates and coordinates settings and integration updates.
 type Service struct {
-	repo      *Repository
-	cipher    *crypto.Cipher
-	assetsDir string
+	repo          *Repository
+	cipher        *crypto.Cipher
+	assetsDir     string
+	hasGemini     bool
+	hasCloudflare bool
 }
 
 // NewService creates a settings Service.
 func NewService(repo *Repository, cipher *crypto.Cipher, cfg *config.Config) *Service {
 	return &Service{
-		repo:      repo,
-		cipher:    cipher,
-		assetsDir: cfg.AssetsDir,
+		repo:          repo,
+		cipher:        cipher,
+		assetsDir:     cfg.AssetsDir,
+		hasGemini:     strings.TrimSpace(cfg.GeminiAPIKey) != "",
+		hasCloudflare: strings.TrimSpace(cfg.CloudflareAccountID) != "" && strings.TrimSpace(cfg.CloudflareAIAPIToken) != "",
 	}
 }
 
+func (s *Service) attachAvailability(cfg *UserSettings) *UserSettings {
+	if cfg != nil {
+		cfg.AIProvidersAvailable = &AIProvidersAvailable{
+			Gemini:     s.hasGemini,
+			Cloudflare: s.hasCloudflare,
+		}
+	}
+	return cfg
+}
+
 func (s *Service) GetSettings(ctx context.Context, userID string) (*UserSettings, error) {
-	return s.repo.GetSettings(ctx, userID)
+	cfg, err := s.repo.GetSettings(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return s.attachAvailability(cfg), nil
 }
 
 func (s *Service) UpdateSettings(ctx context.Context, userID string, in UpdateSettingsInput) (*UserSettings, error) {
@@ -84,12 +104,19 @@ func (s *Service) UpdateSettings(ctx context.Context, userID string, in UpdateSe
 		}
 	}
 
+	aiMode := strings.ToLower(strings.TrimSpace(in.AIMode))
+	if aiMode == "" {
+		aiMode = ai.ModeDual
+	} else if !ai.IsValidMode(aiMode) {
+		return nil, fmt.Errorf("mode d'IA no vàlid (ha de ser dual, fallback, gemini o cloudflare)")
+	}
+
 	milestones := in.Milestones
 	if milestones == nil {
 		milestones = []Milestone{}
 	}
 
-	return s.repo.UpsertSettings(ctx, &UserSettings{
+	updated, err := s.repo.UpsertSettings(ctx, &UserSettings{
 		UserID:                 userID,
 		Sex:                    in.Sex,
 		Age:                    in.Age,
@@ -108,7 +135,12 @@ func (s *Service) UpdateSettings(ctx context.Context, userID string, in UpdateSe
 		RemindersEnabled:       in.RemindersEnabled,
 		RemindersPausedUntil:   in.RemindersPausedUntil,
 		ReminderConfig:         in.ReminderConfig,
+		AIMode:                 aiMode,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return s.attachAvailability(updated), nil
 }
 
 func (s *Service) ImportDefaults(ctx context.Context, userID string, opts ImportDefaultsOptions) (ImportResult, error) {
