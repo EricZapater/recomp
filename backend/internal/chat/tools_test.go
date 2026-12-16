@@ -1,0 +1,64 @@
+package chat
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"recomp/backend/internal/gemini"
+	"recomp/backend/internal/settings"
+)
+
+func TestBuildUserContextAndCoachToolsSchema(t *testing.T) {
+	age := 45
+	height := 182
+	initW := 115.5
+	initFat := 34.0
+	sex := "Home"
+	goal := "Baixar a 95 kg"
+
+	ctxStr := BuildUserContext(&settings.UserSettings{
+		Sex:                    &sex,
+		Age:                    &age,
+		HeightCM:               &height,
+		InitialWeightKG:        &initW,
+		InitialBodyFatPct:      &initFat,
+		GoalSummary:            &goal,
+		KcalTarget:             2100,
+		ProteinGTarget:         180,
+		CarbsGTarget:           185,
+		FatGTarget:             70,
+		StepsTarget:            7500,
+		StrengthSessionsTarget: 4,
+		Timezone:               "Europe/Madrid",
+	})
+
+	if !strings.Contains(ctxStr, "Home, 45 anys, 182 cm") || !strings.Contains(ctxStr, "2100 kcal") {
+		t.Fatalf("unexpected user context string: %s", ctxStr)
+	}
+
+	if got := ToolDisplayLabel("get_workout_plan"); got == "" {
+		t.Fatalf("expected non-empty label")
+	}
+
+	rawTools, err := os.ReadFile(filepath.Join("..", "..", "..", "schemas", "coach_tools.json"))
+	if err != nil {
+		t.Fatalf("failed reading coach_tools.json: %v", err)
+	}
+	tools, err := gemini.BuildFunctionToolsFromDeclarations(rawTools)
+	if err != nil {
+		t.Fatalf("BuildFunctionToolsFromDeclarations failed: %v", err)
+	}
+	if len(tools) != 6 {
+		t.Fatalf("expected 6 coach tools, got %d", len(tools))
+	}
+	for _, tool := range tools {
+		if tool.Type != "function" {
+			t.Fatalf("expected type='function', got %q", tool.Type)
+		}
+		if strings.Contains(string(tool.Parameters), `"OBJECT"`) || strings.Contains(string(tool.Parameters), `"STRING"`) {
+			t.Fatalf("expected lowercase schema types in %s: %s", tool.Name, string(tool.Parameters))
+		}
+	}
+}

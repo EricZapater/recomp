@@ -1,0 +1,78 @@
+[
+  {
+    "name": "get_today_summary",
+    "description": "Obté el resum nutricional i d'activitat del dia actual: calories i macros ingerits, marge restant fins a l'objectiu diari, passos fets avui i si s'ha completat entrenament.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    }
+  },
+  {
+    "name": "get_weekly_progress",
+    "description": "Obté la tendència setmanal de les últimes N setmanes: mitjana de pes corporal (kg), perímetre de cintura (cm), mitjana de calories diàries i mitjana de passos diaris.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "weeks": {
+          "type": "INTEGER",
+          "description": "Nombre de setmanes enrere a consultar (per defecte 4)."
+        }
+      },
+      "required": ["weeks"]
+    }
+  },
+  {
+    "name": "get_recent_workouts",
+    "description": "Llista els entrenaments recents sincronitzats de Hevy (força, exercicis, càrregues màximes, volum total) i Garmin (cardio, durada, freqüència cardíaca).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "days": {
+          "type": "INTEGER",
+          "description": "Nombre de dies enrere a consultar (per defecte 10)."
+        }
+      },
+      "required": ["days"]
+    }
+  },
+  {
+    "name": "get_meal_templates",
+    "description": "Retorna el menú modular i les equivalències en pes cuit configurats a la base de dades de l'usuari (opcions d'esmorzar, dinar, berenar i sopar) per suggerir àpats exactes.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "meal_type": {
+          "type": "STRING",
+          "enum": ["breakfast", "lunch", "snack", "dinner", "all"],
+          "description": "Tipus d'àpat a filtrar."
+        }
+      },
+      "required": ["meal_type"]
+    }
+  },
+  {
+    "name": "get_workout_plan",
+    "description": "Obté la rutina planificada de l'usuari des de la base de dades (exercicis, sèries, repeticions, descansos, durada i RIR objectiu).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "day": {
+          "type": "STRING",
+          "enum": ["today", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "all"],
+          "description": "Dia de la setmana a consultar, 'today' per al dia actual o 'all' per a tota la setmana."
+        }
+      },
+      "required": ["day"]
+    }
+  },
+  {
+    "name": "get_latest_body_analysis",
+    "description": "Obté el registre inicial (Dia 0) i l'últim registre corporal de l'usuari amb pes (kg), cintura (cm), percentatge de greix estimat i l'informe d'anàlisi visual més recent.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    }
+  }
+]

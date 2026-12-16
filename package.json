@@ -1,0 +1,9 @@
+{
+  "name": "recomp",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --filter recomp-frontend dev",
+    "build": "pnpm --filter recomp-frontend build"
+  }
+}

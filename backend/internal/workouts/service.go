@@ -1,0 +1,272 @@
+package workouts
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"recomp/backend/internal/crypto"
+)
+
+// UpsertPlanDayInput defines payload for creating or updating a weekday workout plan.
+type UpsertPlanDayInput struct {
+	Name            string                `json:"name"`
+	SessionType     string                `json:"session_type"`
+	DurationMinutes int                   `json:"duration_minutes"`
+	DefaultRIR      *string               `json:"default_rir"`
+	Exercises       []WorkoutPlanExercise `json:"exercises"`
+	IsActive        *bool                 `json:"is_active"`
+}
+
+// Service coordinates Hevy/Garmin syncing, workout fusion, and workout plan management.
+type Service struct {
+	repo         *Repository
+	cipher       *crypto.Cipher
+	hevyClient   *HevyClient
+	garminClient *GarminClient
+}
+
+// NewService creates a workouts Service.
+func NewService(repo *Repository, cipher *crypto.Cipher, hevy *HevyClient, garmin *GarminClient) *Service {
+	return &Service{
+		repo:         repo,
+		cipher:       cipher,
+		hevyClient:   hevy,
+		garminClient: garmin,
+	}
+}
+
+func (s *Service) SyncHevyForUser(ctx context.Context, userID string, daysOverride int) (*SyncHevyResult, error) {
+	secrets, err := s.repo.GetIntegrationSecrets(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if secrets.HevyAPIKeyEnc == "" {
+		return nil, fmt.Errorf("clau API d'Hevy no configurada")
+	}
+	apiKey, err := s.cipher.Decrypt(secrets.HevyAPIKeyEnc)
+	if err != nil {
+		return nil, fmt.Errorf("error desxifrant clau Hevy: %w", err)
+	}
+
+	days := daysOverride
+	if days <= 0 {
+		if secrets.HevyLastSyncAt == nil {
+			days = 30 // Backfill inicial
+		} else {
+			days = 14
+		}
+	}
+	cutoff := time.Now().AddDate(0, 0, -days)
+
+	hevyWorkouts, err := s.hevyClient.FetchWorkoutsSince(ctx, apiKey, cutoff)
+	if err != nil {
+		s.repo.MarkHevySyncResult(ctx, userID, err)
+		return nil, err
+	}
+
+	res := &SyncHevyResult{}
+	for _, hw := range hevyWorkouts {
+		durMin := 0
+		var endedPtr *time.Time
+		if !hw.EndTime.IsZero() && hw.EndTime.After(hw.StartTime) {
+			t := hw.EndTime
+			endedPtr = &t
+			durMin = int(math.Round(hw.EndTime.Sub(hw.StartTime).Minutes()))
+		}
+		title := strings.TrimSpace(hw.Title)
+		if title == "" {
+			title = "Sessió Hevy"
+		}
+		volume := ComputeHevyVolume(hw.Exercises)
+
+		merged, err := s.repo.UpsertHevyWorkoutWithFusion(
+			ctx, userID, hw.ID, title, hw.StartTime, endedPtr, durMin, volume, hw.RawJSON,
+		)
+		if err != nil {
+			s.repo.MarkHevySyncResult(ctx, userID, err)
+			return nil, err
+		}
+		res.Synced++
+		if merged {
+			res.Merged++
+		}
+	}
+
+	s.repo.MarkHevySyncResult(ctx, userID, nil)
+	return res, nil
+}
+
+func (s *Service) persistGarminPayload(ctx context.Context, userID string, resp *GarminWorkerResponse) (*SyncGarminResult, error) {
+	out := &SyncGarminResult{Status: resp.Status}
+
+	for _, d := range resp.DailyActivity {
+		if err := s.repo.UpsertDailyActivity(ctx, userID, d); err != nil {
+			return nil, err
+		}
+		out.DailySynced++
+	}
+
+	for _, act := range resp.Activities {
+		startedAt, err := time.Parse(time.RFC3339, act.StartedAt)
+		if err != nil {
+			continue
+		}
+		var endedPtr *time.Time
+		if act.DurationMinutes > 0 {
+			t := startedAt.Add(time.Duration(act.DurationMinutes) * time.Minute)
+			endedPtr = &t
+		}
+		title := strings.TrimSpace(act.Title)
+		if title == "" {
+			title = act.ActivityType
+		}
+		merged, err := s.repo.UpsertGarminWorkoutWithFusion(
+			ctx, userID, act.ExternalID, act.ActivityType, title,
+			startedAt, endedPtr, act.DurationMinutes, act.AvgHR, act.CaloriesBurned, act.RawPayload,
+		)
+		if err != nil {
+			return nil, err
+		}
+		out.WorkoutsSynced++
+		if merged {
+			out.Merged++
+		}
+	}
+
+	return out, nil
+}
+
+func (s *Service) SyncGarminForUser(ctx context.Context, userID string, days int) (*SyncGarminResult, error) {
+	if days <= 0 || days > 30 {
+		days = 3
+	}
+	secrets, err := s.repo.GetIntegrationSecrets(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if secrets.GarminEmail == "" || secrets.GarminPasswordEnc == "" {
+		return nil, fmt.Errorf("credencials de Garmin no configurades")
+	}
+	password, err := s.cipher.Decrypt(secrets.GarminPasswordEnc)
+	if err != nil {
+		return nil, fmt.Errorf("error desxifrant contrasenya Garmin: %w", err)
+	}
+
+	workerResp, err := s.garminClient.Sync(ctx, userID, secrets.GarminEmail, password, days)
+	if err != nil {
+		s.repo.MarkGarminSyncResult(ctx, userID, secrets.GarminMFAPending, err)
+		return nil, err
+	}
+
+	if workerResp.Status == "mfa_required" {
+		s.repo.MarkGarminSyncResult(ctx, userID, true, nil)
+		return &SyncGarminResult{Status: "mfa_required"}, nil
+	}
+
+	res, err := s.persistGarminPayload(ctx, userID, workerResp)
+	if err != nil {
+		s.repo.MarkGarminSyncResult(ctx, userID, false, err)
+		return nil, err
+	}
+
+	s.repo.MarkGarminSyncResult(ctx, userID, false, nil)
+	return res, nil
+}
+
+func (s *Service) SubmitGarminMFA(ctx context.Context, userID, mfaCode string) (*SyncGarminResult, error) {
+	code := strings.TrimSpace(mfaCode)
+	if len(code) < 4 {
+		return nil, fmt.Errorf("codi MFA no vàlid")
+	}
+	workerResp, err := s.garminClient.SubmitMFA(ctx, userID, code)
+	if err != nil {
+		s.repo.MarkGarminSyncResult(ctx, userID, true, err)
+		return nil, err
+	}
+
+	res, err := s.persistGarminPayload(ctx, userID, workerResp)
+	if err != nil {
+		s.repo.MarkGarminSyncResult(ctx, userID, false, err)
+		return nil, err
+	}
+
+	s.repo.MarkGarminSyncResult(ctx, userID, false, nil)
+	return res, nil
+}
+
+func (s *Service) ListWorkouts(ctx context.Context, userID string, days int, source string) ([]Workout, error) {
+	if days <= 0 || days > 365 {
+		days = 30
+	}
+	if source != "" && source != "all" && source != "hevy" && source != "garmin" && source != "merged" {
+		return nil, fmt.Errorf("filtre de font no vàlid")
+	}
+	since := time.Now().AddDate(0, 0, -days)
+	return s.repo.ListWorkouts(ctx, userID, since, source)
+}
+
+func (s *Service) GetWorkout(ctx context.Context, userID string, id int64) (*Workout, error) {
+	return s.repo.GetWorkout(ctx, userID, id)
+}
+
+func (s *Service) ListDailyActivity(ctx context.Context, userID string, days int) ([]DailyActivity, error) {
+	if days <= 0 || days > 90 {
+		days = 14
+	}
+	return s.repo.ListDailyActivity(ctx, userID, days)
+}
+
+func (s *Service) ListWorkoutPlans(ctx context.Context, userID string) ([]WorkoutPlanDay, error) {
+	return s.repo.ListWorkoutPlans(ctx, userID)
+}
+
+func (s *Service) UpsertWorkoutPlanDay(ctx context.Context, userID, day string, in UpsertPlanDayInput) (*WorkoutPlanDay, error) {
+	dayNorm := strings.ToLower(strings.TrimSpace(day))
+	if !IsValidDayOfWeek(dayNorm) {
+		return nil, fmt.Errorf("dia de la setmana no vàlid")
+	}
+	if strings.TrimSpace(in.Name) == "" {
+		return nil, fmt.Errorf("el nom de la sessió és obligatori")
+	}
+	st := strings.TrimSpace(in.SessionType)
+	if st == "" {
+		st = "strength"
+	}
+	if !IsValidSessionType(st) {
+		return nil, fmt.Errorf("tipus de sessió no vàlid")
+	}
+	dur := in.DurationMinutes
+	if dur <= 0 {
+		dur = 45
+	}
+	isActive := true
+	if in.IsActive != nil {
+		isActive = *in.IsActive
+	}
+	exs := in.Exercises
+	if exs == nil {
+		exs = []WorkoutPlanExercise{}
+	}
+
+	return s.repo.UpsertWorkoutPlanDay(ctx, WorkoutPlanDay{
+		UserID:          userID,
+		DayOfWeek:       dayNorm,
+		Name:            strings.TrimSpace(in.Name),
+		SessionType:     st,
+		DurationMinutes: dur,
+		DefaultRIR:      in.DefaultRIR,
+		Exercises:       exs,
+		IsActive:        isActive,
+	})
+}
+
+func (s *Service) DeleteWorkoutPlanDay(ctx context.Context, userID, day string) error {
+	dayNorm := strings.ToLower(strings.TrimSpace(day))
+	if !IsValidDayOfWeek(dayNorm) {
+		return fmt.Errorf("dia de la setmana no vàlid")
+	}
+	return s.repo.DeleteWorkoutPlanDay(ctx, userID, dayNorm)
+}

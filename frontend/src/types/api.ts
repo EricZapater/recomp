@@ -1,0 +1,455 @@
+export type UserRole = 'master' | 'user';
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface AuthResponse {
+  access_token: string;
+  refresh_token: string;
+  user: User;
+}
+
+export interface ImportDefaultsPayload {
+  meals: boolean;
+  carbs: boolean;
+  workouts: boolean;
+  replace?: boolean;
+}
+
+export interface ImportDefaultsResult {
+  meals_inserted: number;
+  carbs_inserted: number;
+  workouts_inserted: number;
+}
+
+export interface Milestone {
+  label: string;
+  target_date?: string;
+  target_weight_kg?: number | null;
+  target_body_fat_pct?: number | null;
+}
+
+export interface UserSettings {
+  user_id: string;
+  sex: string | null;
+  age: number | null;
+  height_cm: number | null;
+  initial_weight_kg: number | null;
+  initial_body_fat_pct: number | null;
+  goal_summary: string | null;
+  milestones: Milestone[];
+  kcal_target: number;
+  protein_g_target: number;
+  carbs_g_target: number;
+  fat_g_target: number;
+  steps_target: number;
+  strength_sessions_target: number;
+  timezone: string;
+  reminders_enabled: boolean;
+  reminders_paused_until: string | null;
+  reminder_config: Record<string, unknown>;
+  updated_at: string;
+}
+
+export interface IntegrationsStatus {
+  hevy_configured: boolean;
+  hevy_last_sync_at: string | null;
+  hevy_last_error: string | null;
+  garmin_configured: boolean;
+  garmin_email: string | null;
+  garmin_last_sync_at: string | null;
+  garmin_last_error: string | null;
+  garmin_mfa_pending: boolean;
+  updated_at: string;
+}
+
+export interface HealthStatus {
+  status: string;
+  app: string;
+  database: string;
+  storage: 'r2' | 'local';
+}
+
+export interface AdminCreateUserPayload {
+  email: string;
+  name: string;
+  password: string;
+  role: UserRole;
+  import_defaults: ImportDefaultsPayload;
+}
+
+export interface AdminUpdateUserPayload {
+  name: string;
+  role: UserRole;
+  is_active: boolean;
+}
+
+export type MealType = 'breakfast' | 'lunch' | 'snack' | 'dinner' | 'other';
+
+export interface LunchComponents {
+  proteins: string[];
+  carbs_cooked: string[];
+  vegetables: string[];
+}
+
+export interface MealTemplate {
+  id: number;
+  user_id: string;
+  meal_type: MealType;
+  code: string | null;
+  name: string;
+  description: string;
+  components?: LunchComponents | null;
+  kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  sort_order: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TemplatePayload {
+  meal_type: MealType;
+  code?: string | null;
+  name: string;
+  description: string;
+  components?: LunchComponents | null;
+  kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  sort_order?: number;
+  is_active?: boolean;
+}
+
+export interface CarbEquivalent {
+  id: number;
+  user_id: string;
+  food: string;
+  raw_g: number | null;
+  cooked_g: string;
+  visual: string | null;
+  sort_order: number;
+  created_at: string;
+}
+
+export interface CarbPayload {
+  food: string;
+  raw_g: number | null;
+  cooked_g: string;
+  visual: string | null;
+  sort_order?: number;
+}
+
+export interface Meal {
+  id: number;
+  user_id: string;
+  eaten_at: string;
+  meal_type: MealType;
+  template_id: number | null;
+  user_description: string | null;
+  photo_key?: string | null;
+  photo_url?: string | null;
+  kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  is_verified: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RecentMeal {
+  meal_type: MealType;
+  template_id: number | null;
+  user_description: string | null;
+  kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  last_eaten_at: string;
+  times_logged: number;
+}
+
+export interface MacroTotals {
+  kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+}
+
+export interface DailyMealsResponse {
+  date: string;
+  timezone: string;
+  meals: Meal[];
+  totals: MacroTotals;
+}
+
+export interface CreateMealPayload {
+  eaten_at?: string;
+  meal_type?: MealType;
+  template_id?: number;
+  user_description?: string;
+  photo_key?: string;
+  kcal?: number;
+  protein_g?: number;
+  carbs_g?: number;
+  fat_g?: number;
+  ai_raw_json?: unknown;
+  is_verified?: boolean;
+}
+
+export interface MealAnalysisItem {
+  name: string;
+  estimated_grams: number;
+  kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+}
+
+export interface MealAnalysisResult {
+  meal_summary: string;
+  items: MealAnalysisItem[];
+  totals: MacroTotals;
+  confidence: 'low' | 'medium' | 'high';
+  notes: string;
+}
+
+export interface AnalyzeMealResponse {
+  suggested_meal_type: MealType;
+  photo_key?: string;
+  photo_url?: string;
+  analysis: MealAnalysisResult;
+  raw_json: unknown;
+}
+
+export interface UpdateMealPayload {
+  eaten_at?: string;
+  meal_type?: MealType;
+  user_description?: string;
+  kcal?: number;
+  protein_g?: number;
+  carbs_g?: number;
+  fat_g?: number;
+  is_verified?: boolean;
+}
+
+export interface DashboardData {
+  date: string;
+  timezone: string;
+  targets: {
+    kcal: number;
+    protein_g: number;
+    carbs_g: number;
+    fat_g: number;
+    steps: number;
+    strength_sessions: number;
+  };
+  daily: {
+    consumed: MacroTotals;
+    remaining: MacroTotals;
+    activity: {
+      steps: number;
+      active_kcal: number;
+      sleep_minutes: number | null;
+      resting_hr: number | null;
+    };
+  };
+  today_plan: {
+    day_of_week: string;
+    name: string;
+    session_type: string;
+    duration_minutes: number;
+    default_rir: string | null;
+    exercises_count: number;
+  } | null;
+  weekly: {
+    week_start: string;
+    week_end: string;
+    days_logged_meals: number;
+    avg_kcal: number;
+    avg_protein_g: number;
+    days_on_kcal_target: number;
+    days_on_protein_target: number;
+    strength_sessions_done: number;
+    strength_sessions_goal: number;
+    avg_steps: number;
+    weigh_ins_count: number;
+    avg_weight_kg: number | null;
+  };
+  meals: Meal[];
+  storage: 'r2' | 'local';
+}
+
+export type WorkoutSource = 'hevy' | 'garmin' | 'merged';
+export type DayOfWeek = 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday';
+export type SessionType = 'strength' | 'cardio' | 'rest' | 'other';
+
+export interface HevySetPayload {
+  index?: number;
+  type?: string;
+  weight_kg?: number | null;
+  reps?: number | null;
+  rpe?: number | null;
+}
+
+export interface HevyExercisePayload {
+  index?: number;
+  title?: string;
+  notes?: string;
+  sets?: HevySetPayload[];
+}
+
+export interface Workout {
+  id: number;
+  user_id: string;
+  source: WorkoutSource;
+  external_id: string;
+  hevy_external_id?: string | null;
+  garmin_external_id?: string | null;
+  activity_type: string | null;
+  started_at: string;
+  ended_at: string | null;
+  duration_minutes: number | null;
+  title: string | null;
+  total_volume_kg: number | null;
+  avg_hr: number | null;
+  calories_burned: number | null;
+  raw_payload: {
+    exercises?: HevyExercisePayload[];
+    [key: string]: unknown;
+  };
+  garmin_payload?: Record<string, unknown> | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DailyActivity {
+  activity_date: string;
+  steps: number;
+  active_kcal: number;
+  sleep_minutes: number | null;
+  resting_hr: number | null;
+  synced_at: string;
+}
+
+export interface WorkoutPlanExercise {
+  name: string;
+  sets: number;
+  reps: string;
+  rest_sec: number;
+}
+
+export interface WorkoutPlanDay {
+  id: number;
+  user_id: string;
+  day_of_week: DayOfWeek;
+  name: string;
+  session_type: SessionType;
+  duration_minutes: number;
+  default_rir: string | null;
+  exercises: WorkoutPlanExercise[];
+  is_active: boolean;
+  updated_at: string;
+}
+
+export interface UpsertPlanDayPayload {
+  name: string;
+  session_type: SessionType;
+  duration_minutes: number;
+  default_rir: string | null;
+  exercises: WorkoutPlanExercise[];
+  is_active: boolean;
+}
+
+export interface SyncHevyResult {
+  synced: number;
+  merged: number;
+}
+
+export interface SyncGarminResult {
+  status: 'ok' | 'mfa_required';
+  daily_synced: number;
+  workouts_synced: number;
+  merged: number;
+}
+
+export interface BodyMetric {
+  id: number;
+  user_id: string;
+  recorded_at: string;
+  weight_kg: number | null;
+  waist_cm: number | null;
+  body_fat_est_pct: number | null;
+  body_fat_range: string | null;
+  front_photo_key?: string | null;
+  side_photo_key?: string | null;
+  front_photo_url?: string | null;
+  side_photo_url?: string | null;
+  ai_visual_analysis: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BodyTrendPoint {
+  recorded_at: string;
+  weight_kg: number | null;
+  moving_avg_7d: number | null;
+  waist_cm: number | null;
+  body_fat_est_pct: number | null;
+}
+
+export interface BodyMetricsResponse {
+  metrics: BodyMetric[];
+  trends: BodyTrendPoint[];
+  milestones: Milestone[];
+  initial_weight_kg: number | null;
+  initial_body_fat_pct: number | null;
+}
+
+export interface BodyProgressAIResult {
+  estimated_body_fat_pct: number;
+  body_fat_range: string;
+  report_markdown: string;
+}
+
+export interface BodyAnalyzeResponse {
+  mode: 'day0' | 'short' | 'full';
+  metric: BodyMetric;
+  analysis: BodyProgressAIResult;
+}
+
+export interface ChatSession {
+  id: string;
+  user_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatToolCall {
+  name: string;
+  label: string;
+  args?: unknown;
+  ok: boolean;
+}
+
+export interface ChatMessage {
+  id: number;
+  session_id: string;
+  user_id: string;
+  role: 'user' | 'assistant' | 'tool';
+  content: string;
+  tool_calls?: ChatToolCall[];
+  created_at: string;
+}

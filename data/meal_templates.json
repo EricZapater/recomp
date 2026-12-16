@@ -1,0 +1,105 @@
+{
+  "daily_targets": {
+    "kcal": 2100,
+    "protein_g": 180,
+    "carbs_g": 185,
+    "fat_g": 70
+  },
+  "cooked_carb_equivalents": [
+    { "food": "Arròs integral o basmati", "raw_g": 70, "cooked_g": "175-190", "visual": "1 tassa estàndard (250 ml) plena arran" },
+    { "food": "Pasta integral", "raw_g": 70, "cooked_g": "160-175", "visual": "1 tassa i quart" },
+    { "food": "Patata (bullida, vapor o forn)", "raw_g": 250, "cooked_g": "220-240", "visual": "1 patata gran o 2 mitjanes" },
+    { "food": "Moniato (forn o vapor)", "raw_g": 250, "cooked_g": "200-220", "visual": "1 moniato mitjà" },
+    { "food": "Cigrons o llenties cuits (de pot)", "raw_g": null, "cooked_g": "200", "visual": "1 tassa plena o mig pot estàndard" },
+    { "food": "Quinoa o cuscús", "raw_g": 70, "cooked_g": "180-200", "visual": "1 tassa plena" }
+  ],
+  "meals": {
+    "breakfast": [
+      {
+        "id": "bf_a",
+        "name": "Salada ràpida",
+        "description": "2 llesques pa integral massa mare (80 g) + 150 g pit de gall dindi/pernil cuit (>90%) + 2 ous remenats o planxa",
+        "approx_macros": { "kcal": 460, "protein_g": 46, "carbs_g": 38, "fat_g": 13 }
+      },
+      {
+        "id": "bf_b",
+        "name": "Batut ràpid",
+        "description": "300 ml beguda de civada (o llet sense lactosa) + 40 g proteïna en pols + 30 g flocs de civada + 10 g llavors de xia",
+        "approx_macros": { "kcal": 440, "protein_g": 42, "carbs_g": 42, "fat_g": 10 }
+      },
+      {
+        "id": "bf_c",
+        "name": "Bol làctic",
+        "description": "250 g formatge fresc batut 0% (o iogurt proteic) + 40 g civada + 15 g nous/ametlles + 1 peça fruita",
+        "approx_macros": { "kcal": 450, "protein_g": 40, "carbs_g": 45, "fat_g": 11 }
+      }
+    ],
+    "lunch": {
+      "structure": "1 Proteïna + 1 Hidrat (pes cuit) + Verdura lliure (mínim 200 g) + 1 cullerada sopera oli d'oliva (10 ml)",
+      "approx_macros": { "kcal": 650, "protein_g": 55, "carbs_g": 65, "fat_g": 16 },
+      "proteins": [
+        "Pit de pollastre o gall dindi (220-250 g cru / ~170-190 g cuit)",
+        "Llom de porc magre o vedella magra (220-250 g cru)",
+        "Lluç, bacallà o tonyina fresca (240-260 g cru)"
+      ],
+      "carbs_cooked": [
+        "Arròs integral/basmati: 175-190 g cuit",
+        "Pasta integral: 160-175 g cuita",
+        "Patata cuita/vapor/forn: 220-240 g",
+        "Moniato forn/vapor: 200-220 g",
+        "Cigrons o llenties cuits: 200 g escorreguts"
+      ],
+      "vegetables": [
+        "Bròquil o mongeta verda",
+        "Enciam, tomàquet i ceba",
+        "Carbassó, pebrot i albergínia escalivats"
+      ]
+    },
+    "snack": [
+      {
+        "id": "sn_a",
+        "name": "Batut + Plàtan",
+        "description": "35 g proteïna en pols amb aigua + 1 plàtan mitjà",
+        "approx_macros": { "kcal": 240, "protein_g": 28, "carbs_g": 27, "fat_g": 2 }
+      },
+      {
+        "id": "sn_b",
+        "name": "Iogurts proteics + Fruits secs",
+        "description": "2 iogurts proteics naturals (Skyr / +Proteïnes) + 15 g fruits secs",
+        "approx_macros": { "kcal": 250, "protein_g": 26, "carbs_g": 12, "fat_g": 10 }
+      },
+      {
+        "id": "sn_c",
+        "name": "Torrades + Tonyina",
+        "description": "2 torrades d'arròs/blat de moro + 1 llauna gran tonyina al natural (120 g escorregut) o 150 g formatge fresc 0%",
+        "approx_macros": { "kcal": 220, "protein_g": 30, "carbs_g": 16, "fat_g": 3 }
+      }
+    ],
+    "dinner": [
+      {
+        "id": "dn_a",
+        "name": "Peix blanc + Crema de verdures",
+        "description": "250 g peix blanc (lluç, orada, llobarro) + crema de verdures sense nata ni patata + 10 ml oli d'oliva",
+        "approx_macros": { "kcal": 430, "protein_g": 48, "carbs_g": 18, "fat_g": 16 }
+      },
+      {
+        "id": "dn_b",
+        "name": "Peix blau + Verdura saltada",
+        "description": "200 g salmó o verat (sense oli extra) + espàrrecs verds, xampinyons o espinacs",
+        "approx_macros": { "kcal": 480, "protein_g": 42, "carbs_g": 10, "fat_g": 28 }
+      },
+      {
+        "id": "dn_c",
+        "name": "Truita de clares + Amanida",
+        "description": "Truita de 2 ous sencers + 150 ml clares líquides + amanida completa + 10 ml oli d'oliva",
+        "approx_macros": { "kcal": 410, "protein_g": 35, "carbs_g": 12, "fat_g": 23 }
+      },
+      {
+        "id": "dn_d",
+        "name": "Pollastre/Sèpia + Vapor",
+        "description": "220 g pit de pollastre o sèpia/calamar planxa + verdura al vapor + 10 ml oli d'oliva",
+        "approx_macros": { "kcal": 440, "protein_g": 50, "carbs_g": 15, "fat_g": 18 }
+      }
+    ]
+  }
+}

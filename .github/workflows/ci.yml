@@ -1,0 +1,79 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches: [ main, feat/* ]
+  pull_request:
+    branches: [ main ]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-test:
+    name: Backend Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout codi
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: backend/go.sum
+
+      - name: Instal·lar dependències
+        working-directory: ./backend
+        run: go mod download
+
+      - name: Executar tests
+        working-directory: ./backend
+        run: go test -v ./...
+
+      - name: Compilar binari API
+        working-directory: ./backend
+        run: go build -v ./cmd/api
+
+  frontend-test:
+    name: Frontend Typecheck & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout codi
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Instal·lar dependències
+        run: pnpm install
+
+      - name: Compilar Frontend (TypeScript & Vite)
+        run: pnpm --filter recomp-frontend build
+
+  garmin-worker-test:
+    name: Garmin Worker Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout codi
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Instal·lar dependències
+        run: pip install -r garmin-worker/requirements.txt
+
+      - name: Executar tests
+        working-directory: ./garmin-worker
+        run: pytest -v

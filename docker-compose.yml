@@ -1,0 +1,57 @@
+services:
+  recomp-backend:
+    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-ericzapater}/recomp-backend:latest
+    container_name: recomp-backend
+    restart: unless-stopped
+    env_file:
+      - .env.backend
+    environment:
+      - TZ=Europe/Madrid
+    networks:
+      - db
+      - recomp_net
+    depends_on:
+      - recomp-garmin-worker
+
+  recomp-garmin-worker:
+    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-ericzapater}/recomp-garmin-worker:latest
+    container_name: recomp-garmin-worker
+    restart: unless-stopped
+    env_file:
+      - .env.garmin
+    environment:
+      - TZ=Europe/Madrid
+    volumes:
+      - recomp_garmin_tokens:/data/garmin_tokens
+    networks:
+      - recomp_net
+
+  recomp-frontend:
+    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-ericzapater}/recomp-frontend:latest
+    container_name: recomp-frontend
+    restart: unless-stopped
+    networks:
+      - proxy
+      - recomp_net
+    depends_on:
+      - recomp-backend
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.recomp-frontend.rule=Host(`recomp.ericzapater.cat`)"
+      - "traefik.http.routers.recomp-frontend.entrypoints=websecure"
+      - "traefik.http.routers.recomp-frontend.tls.certresolver=le"
+      - "traefik.http.routers.recomp-frontend.service=recomp-frontend"
+      - "traefik.http.services.recomp-frontend.loadbalancer.server.port=80"
+      - "traefik.docker.network=proxy"
+
+volumes:
+  recomp_garmin_tokens:
+    name: recomp_garmin_tokens
+
+networks:
+  proxy:
+    external: true
+  db:
+    external: true
+  recomp_net:
+    driver: bridge

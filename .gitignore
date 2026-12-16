@@ -1,0 +1,48 @@
+# Dependències i gestors de paquets
+node_modules/
+.pnpm-store/
+.pnpm-debug.log*
+
+# Compilació i artefactes de build
+dist/
+build/
+*.tsbuildinfo
+
+# Fitxers de sistema operatiu
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Go (binaris i temporals)
+/bin/
+backend/api
+*.exe
+*.test
+*.prof
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Uploads locals
+uploads/*
+!uploads/.gitkeep
+
+# Variables d'entorn locals
+.env
+.env.backend
+.env.garmin
+.env.local
+.env.*.local
+
+# IDEs
+.idea/
+.vscode/
+*.swp
+*.swo

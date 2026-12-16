@@ -1,0 +1,50 @@
+{
+  "session_duration_minutes": 45,
+  "default_rir": "2-3",
+  "weekly_schedule": {
+    "monday": {
+      "name": "Torso A (Horitzontal)",
+      "exercises": [
+        { "name": "Press de banca pla", "sets": 4, "reps": "6-8", "rest_sec": 120 },
+        { "name": "Rem amb barra o màquina Gironda", "sets": 4, "reps": "8-10", "rest_sec": 90 },
+        { "name": "Supersèrie: Press inclinat manuelles (30°) + Rem unilateral manuella", "sets": 3, "reps": "10-12", "rest_sec": 90 },
+        { "name": "Supersèrie: Face pulls politja + Extensió tríceps corda", "sets": 3, "reps": "12-15", "rest_sec": 60 }
+      ]
+    },
+    "tuesday": {
+      "name": "Tren Inferior (Sense impacte) + Core",
+      "exercises": [
+        { "name": "Premsa de cames inclinada (45°)", "sets": 4, "reps": "10-12", "rest_sec": 120 },
+        { "name": "Pes mort romanès", "sets": 3, "reps": "8-10", "rest_sec": 90 },
+        { "name": "Extensió de quàdriceps en màquina", "sets": 3, "reps": "12-15", "rest_sec": 60 },
+        { "name": "Curl femoral en màquina", "sets": 3, "reps": "12-15", "rest_sec": 60 },
+        { "name": "Bloc Core: Pallof Press (12/costat) + Planxa frontal (35s)", "sets": 3, "reps": "12 / 35s", "rest_sec": 45 }
+      ]
+    },
+    "wednesday": {
+      "name": "Cardio Z2 sense impacte",
+      "exercises": [
+        { "name": "Bicicleta estàtica, el·líptica o natació suau (Z2)", "sets": 1, "reps": "40-45 min", "rest_sec": 0 }
+      ]
+    },
+    "thursday": {
+      "name": "Torso B (Vertical)",
+      "exercises": [
+        { "name": "Jaló al pit (politja alta)", "sets": 4, "reps": "8-10", "rest_sec": 90 },
+        { "name": "Press militar assegut", "sets": 4, "reps": "8-10", "rest_sec": 90 },
+        { "name": "Supersèrie: Pec Deck / Creuaments + Pull-over politja", "sets": 3, "reps": "12-15", "rest_sec": 90 },
+        { "name": "Supersèrie: Elevacions laterals + Curl bíceps", "sets": 3, "reps": "12-15", "rest_sec": 60 }
+      ]
+    },
+    "friday": {
+      "name": "Full Body Metabòlic + Core",
+      "exercises": [
+        { "name": "Goblet Squat o Hack Squat suau", "sets": 3, "reps": "10-12", "rest_sec": 90 },
+        { "name": "Flexions o Press màquina convergent", "sets": 3, "reps": "10-15", "rest_sec": 60 },
+        { "name": "Rem en màquina amb suport al pit", "sets": 3, "reps": "10-12", "rest_sec": 60 },
+        { "name": "Pont de gluti (Glute Bridge)", "sets": 3, "reps": "12-15", "rest_sec": 60 },
+        { "name": "Finisher: Rem ergòmetre o bici (40s viu / 20s suau)", "sets": 7, "reps": "40s/20s", "rest_sec": 20 }
+      ]
+    }
+  }
+}

@@ -1,0 +1,140 @@
+import { useState } from 'react';
+import { ChevronDown, ChevronUp, Flame, Heart, Weight } from 'lucide-react';
+import type { Workout, WorkoutSource } from '../../types/api';
+
+interface WorkoutHistoryTabProps {
+  workouts: Workout[];
+  sourceFilter: WorkoutSource | 'all';
+  onFilterChange: (source: WorkoutSource | 'all') => void;
+}
+
+const SOURCE_BADGES: Record<WorkoutSource, { label: string; cls: string }> = {
+  merged: { label: 'Hevy + Garmin', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
+  hevy: { label: 'Hevy', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
+  garmin: { label: 'Garmin', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
+};
+
+export function WorkoutHistoryTab({ workouts, sourceFilter, onFilterChange }: WorkoutHistoryTabProps) {
+  const [expandedId, setExpandedId] = useState<number | null>(null);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-1.5">
+        {(
+          [
+            { key: 'all', label: 'Tots' },
+            { key: 'merged', label: 'Fusionats' },
+            { key: 'hevy', label: 'Hevy' },
+            { key: 'garmin', label: 'Garmin' },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => onFilterChange(item.key)}
+            className={`min-h-[34px] rounded-xl px-3 text-xs font-medium transition ${
+              sourceFilter === item.key
+                ? 'bg-emerald-500 text-slate-950 font-semibold'
+                : 'border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {workouts.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/30 p-6 text-center">
+          <p className="text-sm text-slate-400">No hi ha entrenaments sincronitzats en els últims 30 dies.</p>
+          <p className="mt-1 text-xs text-slate-500">
+            Configura Hevy o Garmin a Ajustos i prem el botó de sincronització de dalt.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {workouts.map((w) => {
+            const badge = SOURCE_BADGES[w.source];
+            const isExpanded = expandedId === w.id;
+            const exercises = Array.isArray(w.raw_payload?.exercises) ? w.raw_payload.exercises : [];
+            const dt = new Date(w.started_at);
+
+            return (
+              <article key={w.id} className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+                <button
+                  type="button"
+                  onClick={() => setExpandedId(isExpanded ? null : w.id)}
+                  className="flex w-full items-start justify-between gap-3 text-left"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badge.cls}`}>
+                        {badge.label}
+                      </span>
+                      <span className="text-xs text-slate-400">
+                        {dt.toLocaleDateString('ca-ES', { weekday: 'short', day: 'numeric', month: 'short' })} ·{' '}
+                        {dt.toLocaleTimeString('ca-ES', { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    </div>
+
+                    <h3 className="mt-1 font-semibold text-white">{w.title || w.activity_type || 'Sessió'}</h3>
+
+                    <div className="mt-1.5 flex flex-wrap gap-3 text-xs tabular-nums text-slate-400">
+                      {w.duration_minutes != null && <span>{w.duration_minutes} min</span>}
+                      {w.total_volume_kg != null && w.total_volume_kg > 0 && (
+                        <span className="inline-flex items-center gap-1 text-emerald-300">
+                          <Weight className="h-3.5 w-3.5" aria-hidden="true" />
+                          {w.total_volume_kg.toLocaleString('ca-ES')} kg
+                        </span>
+                      )}
+                      {w.avg_hr != null && w.avg_hr > 0 && (
+                        <span className="inline-flex items-center gap-1 text-rose-300">
+                          <Heart className="h-3.5 w-3.5" aria-hidden="true" />
+                          {w.avg_hr} bpm
+                        </span>
+                      )}
+                      {w.calories_burned != null && w.calories_burned > 0 && (
+                        <span className="inline-flex items-center gap-1 text-amber-300">
+                          <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+                          {w.calories_burned} kcal
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {exercises.length > 0 && (
+                    <span className="mt-1 shrink-0 text-slate-400">
+                      {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                    </span>
+                  )}
+                </button>
+
+                {isExpanded && exercises.length > 0 && (
+                  <div className="mt-3 space-y-2.5 border-t border-slate-800 pt-3">
+                    {exercises.map((ex, i) => (
+                      <div key={`${ex.title ?? 'ex'}-${i}`} className="rounded-xl bg-slate-950/70 p-2.5">
+                        <p className="text-xs font-semibold text-slate-200">{ex.title || `Exercici ${i + 1}`}</p>
+                        {ex.sets && ex.sets.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {ex.sets.map((s, si) => (
+                              <span
+                                key={si}
+                                className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-0.5 text-[11px] tabular-nums text-slate-300"
+                              >
+                                {s.weight_kg ?? 0}kg × {s.reps ?? 0}
+                                {s.rpe != null ? ` @RPE ${s.rpe}` : ''}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

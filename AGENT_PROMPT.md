@@ -1,0 +1,14 @@
+Llegeix `SPEC.md`, `db/001_init.sql`, `docker-compose.yml`, `docker-compose.dev.yml`, els fitxers `.env*.example`, `prompts/`, `schemas/` i `data/`.
+
+Implementa el projecte seguint estrictament l'arquitectura i els contractes definits:
+- **Backend (`backend/`):** Go 1.26 + Gin. Ha d'executar les migracions SQL (`db/001_init.sql` i posteriors) automàticament a l'arrencada, incloure `prompts/`, `schemas/` i `data/` dins la imatge Docker, gestionar auth multi-usuari (`master` + `N` usuaris) amb JWT + refresh tokens, xifrar credencials d'integracions (AES-256-GCM), redimensionar imatges a `1024px` JPEG 82% i pujar-les a Cloudflare R2 privat (amb URLs presignades GET temporals i fallback `./uploads`), implementar Web Push en Go pur amb claus VAPID auto-generades a `system_settings`, i exposar Streaming SSE al xat Coach.
+- **Garmin Worker (`garmin-worker/`):** Microservei Python HTTP intern (`:8001`) protegit per `GARMIN_WORKER_SECRET` amb persistència de tokens per usuari a `/data/garmin_tokens/{user_id}/` i suport per al flux MFA. No accedeix directament a PostgreSQL.
+- **Frontend (`frontend/`):** React 19 + TypeScript + Vite + Tailwind CSS (`pnpm`), PWA *mobile-first* servida per Nginx fent proxy *same-origin* de `/api/*` (amb `proxy_buffering off` per a SSE) i Service Worker amb suport Web Push i deep-links.
+
+Ordre d'execució per fases (segons `SPEC.md`):
+1. **Fase 1 (Infra, Multi-usuari, Auth & R2):** Estructura base de `backend/`, `garmin-worker/`, `frontend/`, workflows `.github/workflows/ci.yml` i `.github/workflows/deploy.yml` (3 imatges GHCR + RawCraft Monitor), migracions, `/setup` + `/admin/users`, JWT, `user_settings` (amb importació opcional de `data/`), i client R2 privat. Verifica que compila i aixeca amb `docker compose -f docker-compose.dev.yml up --build`.
+2. **Fase 2 (Nutrició Core, Plantilles a BD & Dashboard):** `meal_templates` i `carb_equivalents` a BD, registre manual / 1-toc / repetir àpat recent (15 dies), navegació per dates i Dashboard *mobile-first*.
+3. **Fase 3 (Integracions Hevy + Garmin, Fusió & Pla):** Sync Hevy paginat (backfill 30 dies), sync Garmin 2-3 dies + MFA, fusió automàtica Hevy+Garmin per dia/hora (`source='merged'`), estat de salut i `workout_plans`.
+4. **Fase 4 (IA Nutrició & Seguiment Corporal Visual):** `POST /api/meals/analyze` i `POST /api/body-metrics/analyze` carregant `prompts/` i `schemas/` sense alterar els contractes JSON, amb els models Gemini configurables via `.env`, comparador visual amb *blur* i gràfics de tendència.
+5. **Fase 5 (Xat Coach amb Tool Calling & Streaming SSE):** `chat_sessions`, prompt dinàmic amb `{{USER_CONTEXT}}`, les 6 eines de `schemas/coach_tools.json` i streaming SSE complet.
+6. **Fase 6 (Web Push, Recordatoris & Poliment PWA):** Crons multi-usuari per zona horària (inclòs dimecres Cardio Z2 i pausa/vacances), subscripcions Push, `notification_logs`, botó de test i guia PWA iOS.

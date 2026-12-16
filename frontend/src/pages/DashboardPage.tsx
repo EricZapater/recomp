@@ -1,0 +1,348 @@
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import {
+  ArrowRight,
+  CalendarDays,
+  Cloud,
+  Database,
+  Dumbbell,
+  Footprints,
+  HardDrive,
+  Plus,
+  Utensils,
+} from 'lucide-react';
+import { fetchDashboard } from '../api/dashboard';
+import { DateNavigator } from '../components/DateNavigator';
+import { useAuthStore } from '../store/authStore';
+import type { DashboardData } from '../types/api';
+import { getTodayLocalISO, MEAL_TYPE_LABELS, toLocalTimeHHMM } from '../utils/dates';
+
+interface ProgressBarProps {
+  label: string;
+  consumed: number;
+  target: number;
+  unit: string;
+  colorClass: string;
+}
+
+function ProgressBar({ label, consumed, target, unit, colorClass }: ProgressBarProps) {
+  const safeTarget = target > 0 ? target : 1;
+  const pct = Math.min(100, Math.round((consumed / safeTarget) * 100));
+  const diff = Math.round((target - consumed) * 10) / 10;
+  const isOver = diff < 0;
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-baseline justify-between text-xs">
+        <span className="font-medium text-slate-300">{label}</span>
+        <span className="tabular-nums text-slate-400">
+          <strong className="text-white">{consumed}</strong> / {target} {unit}
+          <span className={`ml-2 ${isOver ? 'text-amber-300' : 'text-emerald-400'}`}>
+            ({isOver ? `+${Math.abs(diff)} sobre objectiu` : `${diff} ${unit} restants`})
+          </span>
+        </span>
+      </div>
+      <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+        <div
+          className={`h-full rounded-full transition-all duration-300 ${isOver ? 'bg-amber-400' : colorClass}`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+export function DashboardPage() {
+  const user = useAuthStore((s) => s.user);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedDate = searchParams.get('date') || getTodayLocalISO();
+
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleDateChange = (nextDate: string) => {
+    setSearchParams({ date: nextDate });
+  };
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
+    fetchDashboard(selectedDate)
+      .then((res) => {
+        if (active) setData(res);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'Error carregant dashboard');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedDate]);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-xl font-semibold text-white">Hola, {user?.name}</h1>
+          {data && (
+            <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-400">
+              <span className="inline-flex items-center gap-1">
+                <Database className="h-3 w-3 text-emerald-400" aria-hidden="true" /> DB OK
+              </span>
+              <span>·</span>
+              <span className="inline-flex items-center gap-1">
+                {data.storage === 'r2' ? (
+                  <Cloud className="h-3 w-3 text-sky-400" aria-hidden="true" />
+                ) : (
+                  <HardDrive className="h-3 w-3 text-amber-400" aria-hidden="true" />
+                )}
+                {data.storage === 'r2' ? 'R2 privat' : 'Local'}
+              </span>
+            </div>
+          )}
+        </div>
+
+        <Link
+          to={`/meals?date=${encodeURIComponent(selectedDate)}`}
+          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400"
+        >
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          <span>Registrar àpat</span>
+        </Link>
+      </div>
+
+      <DateNavigator date={selectedDate} onChange={handleDateChange} />
+
+      {error && (
+        <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+          {error}
+        </div>
+      )}
+
+      {loading && !data ? (
+        <div className="space-y-4">
+          <div className="h-56 animate-pulse rounded-2xl bg-slate-900" />
+          <div className="h-36 animate-pulse rounded-2xl bg-slate-900" />
+        </div>
+      ) : data ? (
+        <>
+          {/* Targeta diària de calories, macros i passos */}
+          <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+            <div className="flex items-baseline justify-between">
+              <div>
+                <p className="text-xs font-medium uppercase tracking-wider text-slate-400">Balanç calòric del dia</p>
+                <p className="mt-1 text-3xl font-bold tabular-nums text-white">
+                  {data.daily.consumed.kcal}
+                  <span className="ml-1.5 text-sm font-normal text-slate-400">/ {data.targets.kcal} kcal</span>
+                </p>
+              </div>
+              <div className="text-right">
+                <span
+                  className={`inline-block rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ${
+                    data.daily.remaining.kcal < 0
+                      ? 'bg-amber-500/15 text-amber-300'
+                      : 'bg-emerald-500/15 text-emerald-300'
+                  }`}
+                >
+                  {data.daily.remaining.kcal < 0
+                    ? `+${Math.abs(data.daily.remaining.kcal)} kcal excés`
+                    : `${data.daily.remaining.kcal} kcal restants`}
+                </span>
+              </div>
+            </div>
+
+            <div className="h-3 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  data.daily.remaining.kcal < 0 ? 'bg-amber-400' : 'bg-emerald-500'
+                }`}
+                style={{
+                  width: `${Math.min(100, Math.round((data.daily.consumed.kcal / Math.max(1, data.targets.kcal)) * 100))}%`,
+                }}
+              />
+            </div>
+
+            <div className="space-y-3 pt-1">
+              <ProgressBar
+                label="Proteïna"
+                consumed={data.daily.consumed.protein_g}
+                target={data.targets.protein_g}
+                unit="g"
+                colorClass="bg-emerald-400"
+              />
+              <ProgressBar
+                label="Hidrats de carboni"
+                consumed={data.daily.consumed.carbs_g}
+                target={data.targets.carbs_g}
+                unit="g"
+                colorClass="bg-sky-400"
+              />
+              <ProgressBar
+                label="Greixos"
+                consumed={data.daily.consumed.fat_g}
+                target={data.targets.fat_g}
+                unit="g"
+                colorClass="bg-violet-400"
+              />
+            </div>
+
+            <div className="border-t border-slate-800 pt-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="inline-flex items-center gap-1.5 font-medium text-slate-300">
+                  <Footprints className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                  Passos NEAT
+                </span>
+                <span className="tabular-nums text-slate-400">
+                  <strong className="text-white">{data.daily.activity.steps.toLocaleString('ca-ES')}</strong> /{' '}
+                  {data.targets.steps.toLocaleString('ca-ES')} passos
+                </span>
+              </div>
+              <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-teal-400 transition-all duration-300"
+                  style={{
+                    width: `${Math.min(100, Math.round((data.daily.activity.steps / Math.max(1, data.targets.steps)) * 100))}%`,
+                  }}
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Adherència setmanal */}
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <CalendarDays className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                <h2 className="text-sm font-semibold text-white">Adherència setmanal</h2>
+              </div>
+              <span className="text-xs text-slate-400">
+                {data.weekly.week_start} → {data.weekly.week_end}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                <p className="text-[11px] text-slate-400">Força</p>
+                <p className="mt-0.5 text-base font-semibold tabular-nums text-white">
+                  {data.weekly.strength_sessions_done} / {data.weekly.strength_sessions_goal}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                <p className="text-[11px] text-slate-400">Mitjana kcal</p>
+                <p className="mt-0.5 text-base font-semibold tabular-nums text-white">
+                  {data.weekly.avg_kcal > 0 ? `${data.weekly.avg_kcal}` : '—'}
+                </p>
+                <p className="text-[10px] text-slate-500">
+                  {data.weekly.days_on_kcal_target}/{data.weekly.days_logged_meals} dies en rang
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                <p className="text-[11px] text-slate-400">Mitjana proteïna</p>
+                <p className="mt-0.5 text-base font-semibold tabular-nums text-emerald-300">
+                  {data.weekly.avg_protein_g > 0 ? `${data.weekly.avg_protein_g} g` : '—'}
+                </p>
+                <p className="text-[10px] text-slate-500">
+                  {data.weekly.days_on_protein_target}/{data.weekly.days_logged_meals} dies en objectiu
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                <p className="text-[11px] text-slate-400">
+                  {data.weekly.avg_weight_kg != null ? 'Pes mitjà' : 'Mitjana passos'}
+                </p>
+                <p className="mt-0.5 text-base font-semibold tabular-nums text-white">
+                  {data.weekly.avg_weight_kg != null
+                    ? `${data.weekly.avg_weight_kg} kg`
+                    : data.weekly.avg_steps > 0
+                      ? data.weekly.avg_steps.toLocaleString('ca-ES')
+                      : '—'}
+                </p>
+                <p className="text-[10px] text-slate-500">
+                  {data.weekly.avg_weight_kg != null
+                    ? `${data.weekly.weigh_ins_count} pesatges`
+                    : 'Sync Garmin Fase 3'}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Rutina del dia (si n'hi ha) */}
+          {data.today_plan && (
+            <section className="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
+                  <Dumbbell className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <p className="text-xs text-slate-400">
+                    Sessió planificada ({data.today_plan.duration_minutes} min)
+                  </p>
+                  <p className="text-sm font-semibold text-white">{data.today_plan.name}</p>
+                </div>
+              </div>
+              <span className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-300">
+                {data.today_plan.exercises_count} exercicis
+              </span>
+            </section>
+          )}
+
+          {/* Àpats del dia */}
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Utensils className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                <h2 className="text-sm font-semibold text-white">Àpats del dia ({data.meals.length})</h2>
+              </div>
+              <Link
+                to={`/meals?date=${encodeURIComponent(selectedDate)}`}
+                className="inline-flex items-center gap-1 text-xs font-medium text-emerald-400 hover:text-emerald-300"
+              >
+                Gestionar <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+
+            {data.meals.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-800 p-4 text-center">
+                <p className="text-xs text-slate-400">Encara no hi ha cap àpat registrat per aquest dia.</p>
+                <Link
+                  to={`/meals?date=${encodeURIComponent(selectedDate)}`}
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 hover:text-emerald-300"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Afegir ara
+                </Link>
+              </div>
+            ) : (
+              <ul className="divide-y divide-slate-800/80">
+                {data.meals.map((m) => (
+                  <li key={m.id} className="flex items-center justify-between gap-3 py-2.5">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+                          {MEAL_TYPE_LABELS[m.meal_type]}
+                        </span>
+                        <span className="text-[11px] text-slate-500">{toLocalTimeHHMM(m.eaten_at)}</span>
+                      </div>
+                      <p className="mt-0.5 truncate text-sm text-slate-200">
+                        {m.user_description || MEAL_TYPE_LABELS[m.meal_type]}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right tabular-nums">
+                      <p className="text-sm font-semibold text-white">{m.kcal} kcal</p>
+                      <p className="text-[11px] text-slate-400">
+                        P {m.protein_g}g · C {m.carbs_g}g · G {m.fat_g}g
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </>
+      ) : null}
+    </div>
+  );
+}

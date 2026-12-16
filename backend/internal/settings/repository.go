@@ -1,0 +1,314 @@
+package settings
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// Milestone represents a user target weight/date checkpoint.
+type Milestone struct {
+	Label         string   `json:"label"`
+	TargetDate    string   `json:"target_date,omitempty"`
+	TargetWeight  *float64 `json:"target_weight_kg,omitempty"`
+	TargetBodyFat *float64 `json:"target_body_fat_pct,omitempty"`
+}
+
+// UserSettings mirrors the user_settings table.
+type UserSettings struct {
+	UserID                 string          `json:"user_id"`
+	Sex                    *string         `json:"sex"`
+	Age                    *int            `json:"age"`
+	HeightCM               *int            `json:"height_cm"`
+	InitialWeightKG        *float64        `json:"initial_weight_kg"`
+	InitialBodyFatPct      *float64        `json:"initial_body_fat_pct"`
+	GoalSummary            *string         `json:"goal_summary"`
+	Milestones             []Milestone     `json:"milestones"`
+	KcalTarget             int             `json:"kcal_target"`
+	ProteinGTarget         int             `json:"protein_g_target"`
+	CarbsGTarget           int             `json:"carbs_g_target"`
+	FatGTarget             int             `json:"fat_g_target"`
+	StepsTarget            int             `json:"steps_target"`
+	StrengthSessionsTarget int             `json:"strength_sessions_target"`
+	Timezone               string          `json:"timezone"`
+	RemindersEnabled       bool            `json:"reminders_enabled"`
+	RemindersPausedUntil   *string         `json:"reminders_paused_until"`
+	ReminderConfig         json.RawMessage `json:"reminder_config"`
+	UpdatedAt              time.Time       `json:"updated_at"`
+}
+
+// IntegrationsStatus exposes non-secret integration configuration and sync health.
+type IntegrationsStatus struct {
+	HevyConfigured   bool       `json:"hevy_configured"`
+	HevyLastSyncAt   *time.Time `json:"hevy_last_sync_at"`
+	HevyLastError    *string    `json:"hevy_last_error"`
+	GarminConfigured bool       `json:"garmin_configured"`
+	GarminEmail      *string    `json:"garmin_email"`
+	GarminLastSyncAt *time.Time `json:"garmin_last_sync_at"`
+	GarminLastError  *string    `json:"garmin_last_error"`
+	GarminMFAPending bool       `json:"garmin_mfa_pending"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+}
+
+// Repository manages persistence for user_settings, user_integrations, and default imports.
+type Repository struct {
+	db *sql.DB
+}
+
+// NewRepository creates a settings Repository.
+func NewRepository(db *sql.DB) *Repository {
+	return &Repository{db: db}
+}
+
+func (r *Repository) GetSettings(ctx context.Context, userID string) (*UserSettings, error) {
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO user_settings (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, userID); err != nil {
+		return nil, err
+	}
+
+	var s UserSettings
+	var sex, goalSummary, pausedUntil sql.NullString
+	var age, height sql.NullInt64
+	var initWeight, initFat sql.NullFloat64
+	var milestonesRaw, reminderConfigRaw []byte
+
+	err := r.db.QueryRowContext(ctx, `
+		SELECT user_id::text, sex, age, height_cm, initial_weight_kg, initial_body_fat_pct,
+		       goal_summary, milestones, kcal_target, protein_g_target, carbs_g_target,
+		       fat_g_target, steps_target, strength_sessions_target, timezone,
+		       reminders_enabled, TO_CHAR(reminders_paused_until, 'YYYY-MM-DD'),
+		       reminder_config, updated_at
+		FROM user_settings
+		WHERE user_id = $1`,
+		userID,
+	).Scan(
+		&s.UserID, &sex, &age, &height, &initWeight, &initFat,
+		&goalSummary, &milestonesRaw, &s.KcalTarget, &s.ProteinGTarget, &s.CarbsGTarget,
+		&s.FatGTarget, &s.StepsTarget, &s.StrengthSessionsTarget, &s.Timezone,
+		&s.RemindersEnabled, &pausedUntil, &reminderConfigRaw, &s.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	if sex.Valid {
+		s.Sex = &sex.String
+	}
+	if age.Valid {
+		v := int(age.Int64)
+		s.Age = &v
+	}
+	if height.Valid {
+		v := int(height.Int64)
+		s.HeightCM = &v
+	}
+	if initWeight.Valid {
+		s.InitialWeightKG = &initWeight.Float64
+	}
+	if initFat.Valid {
+		s.InitialBodyFatPct = &initFat.Float64
+	}
+	if goalSummary.Valid {
+		s.GoalSummary = &goalSummary.String
+	}
+	if pausedUntil.Valid {
+		s.RemindersPausedUntil = &pausedUntil.String
+	}
+	s.Milestones = []Milestone{}
+	if len(milestonesRaw) > 0 {
+		_ = json.Unmarshal(milestonesRaw, &s.Milestones)
+	}
+	if len(reminderConfigRaw) > 0 {
+		s.ReminderConfig = reminderConfigRaw
+	} else {
+		s.ReminderConfig = json.RawMessage(`{}`)
+	}
+
+	return &s, nil
+}
+
+func (r *Repository) UpsertSettings(ctx context.Context, s *UserSettings) (*UserSettings, error) {
+	milestonesJSON, err := json.Marshal(s.Milestones)
+	if err != nil {
+		return nil, err
+	}
+	reminderConfig := s.ReminderConfig
+	if len(reminderConfig) == 0 {
+		reminderConfig = json.RawMessage(`{}`)
+	}
+
+	_, err = r.db.ExecContext(ctx, `
+		INSERT INTO user_settings (
+			user_id, sex, age, height_cm, initial_weight_kg, initial_body_fat_pct,
+			goal_summary, milestones, kcal_target, protein_g_target, carbs_g_target,
+			fat_g_target, steps_target, strength_sessions_target, timezone,
+			reminders_enabled, reminders_paused_until, reminder_config, updated_at
+		) VALUES (
+			$1, $2, $3, $4, $5, $6,
+			$7, $8, $9, $10, $11,
+			$12, $13, $14, $15,
+			$16, NULLIF($17, '')::date, $18, NOW()
+		)
+		ON CONFLICT (user_id) DO UPDATE SET
+			sex = EXCLUDED.sex,
+			age = EXCLUDED.age,
+			height_cm = EXCLUDED.height_cm,
+			initial_weight_kg = EXCLUDED.initial_weight_kg,
+			initial_body_fat_pct = EXCLUDED.initial_body_fat_pct,
+			goal_summary = EXCLUDED.goal_summary,
+			milestones = EXCLUDED.milestones,
+			kcal_target = EXCLUDED.kcal_target,
+			protein_g_target = EXCLUDED.protein_g_target,
+			carbs_g_target = EXCLUDED.carbs_g_target,
+			fat_g_target = EXCLUDED.fat_g_target,
+			steps_target = EXCLUDED.steps_target,
+			strength_sessions_target = EXCLUDED.strength_sessions_target,
+			timezone = EXCLUDED.timezone,
+			reminders_enabled = EXCLUDED.reminders_enabled,
+			reminders_paused_until = EXCLUDED.reminders_paused_until,
+			reminder_config = EXCLUDED.reminder_config,
+			updated_at = NOW()`,
+		s.UserID, s.Sex, s.Age, s.HeightCM, s.InitialWeightKG, s.InitialBodyFatPct,
+		s.GoalSummary, milestonesJSON, s.KcalTarget, s.ProteinGTarget, s.CarbsGTarget,
+		s.FatGTarget, s.StepsTarget, s.StrengthSessionsTarget, s.Timezone,
+		s.RemindersEnabled, nullableDateString(s.RemindersPausedUntil), reminderConfig,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return r.GetSettings(ctx, s.UserID)
+}
+
+func nullableDateString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func (r *Repository) ImportDefaults(ctx context.Context, assetsDir, userID string, opts ImportDefaultsOptions) (ImportResult, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := ImportDefaultsTx(ctx, tx, assetsDir, userID, opts)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return ImportResult{}, err
+	}
+	return res, nil
+}
+
+func (r *Repository) GetIntegrationsStatus(ctx context.Context, userID string) (*IntegrationsStatus, error) {
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO user_integrations (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, userID); err != nil {
+		return nil, err
+	}
+
+	var st IntegrationsStatus
+	var hevyEnc, hevyErr, garminEmail, garminPassEnc, garminErr sql.NullString
+	var hevySync, garminSync sql.NullTime
+
+	err := r.db.QueryRowContext(ctx, `
+		SELECT hevy_api_key_enc, hevy_last_sync_at, hevy_last_error,
+		       garmin_email, garmin_password_enc, garmin_last_sync_at, garmin_last_error,
+		       garmin_mfa_pending, updated_at
+		FROM user_integrations
+		WHERE user_id = $1`,
+		userID,
+	).Scan(
+		&hevyEnc, &hevySync, &hevyErr,
+		&garminEmail, &garminPassEnc, &garminSync, &garminErr,
+		&st.GarminMFAPending, &st.UpdatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &IntegrationsStatus{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	st.HevyConfigured = hevyEnc.Valid && hevyEnc.String != ""
+	if hevySync.Valid {
+		t := hevySync.Time
+		st.HevyLastSyncAt = &t
+	}
+	if hevyErr.Valid {
+		st.HevyLastError = &hevyErr.String
+	}
+
+	st.GarminConfigured = garminEmail.Valid && garminEmail.String != "" && garminPassEnc.Valid && garminPassEnc.String != ""
+	if garminEmail.Valid && garminEmail.String != "" {
+		st.GarminEmail = &garminEmail.String
+	}
+	if garminSync.Valid {
+		t := garminSync.Time
+		st.GarminLastSyncAt = &t
+	}
+	if garminErr.Valid {
+		st.GarminLastError = &garminErr.String
+	}
+	return &st, nil
+}
+
+func (r *Repository) UpdateIntegrations(
+	ctx context.Context,
+	userID string,
+	hevyKeyEnc *string,
+	clearHevy bool,
+	garminEmail *string,
+	garminPassEnc *string,
+	clearGarmin bool,
+) (*IntegrationsStatus, error) {
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO user_integrations (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, userID); err != nil {
+		return nil, err
+	}
+
+	if clearHevy {
+		if _, err := r.db.ExecContext(ctx, `
+			UPDATE user_integrations
+			SET hevy_api_key_enc = NULL, hevy_last_error = NULL, updated_at = NOW()
+			WHERE user_id = $1`, userID); err != nil {
+			return nil, err
+		}
+	} else if hevyKeyEnc != nil {
+		if _, err := r.db.ExecContext(ctx, `
+			UPDATE user_integrations
+			SET hevy_api_key_enc = $2, hevy_last_error = NULL, updated_at = NOW()
+			WHERE user_id = $1`, userID, *hevyKeyEnc); err != nil {
+			return nil, err
+		}
+	}
+
+	if clearGarmin {
+		if _, err := r.db.ExecContext(ctx, `
+			UPDATE user_integrations
+			SET garmin_email = NULL, garmin_password_enc = NULL, garmin_last_error = NULL, garmin_mfa_pending = FALSE, updated_at = NOW()
+			WHERE user_id = $1`, userID); err != nil {
+			return nil, err
+		}
+	} else {
+		if garminEmail != nil {
+			if _, err := r.db.ExecContext(ctx, `
+				UPDATE user_integrations
+				SET garmin_email = $2, updated_at = NOW()
+				WHERE user_id = $1`, userID, *garminEmail); err != nil {
+				return nil, err
+			}
+		}
+		if garminPassEnc != nil {
+			if _, err := r.db.ExecContext(ctx, `
+				UPDATE user_integrations
+				SET garmin_password_enc = $2, garmin_last_error = NULL, garmin_mfa_pending = FALSE, updated_at = NOW()
+				WHERE user_id = $1`, userID, *garminPassEnc); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	return r.GetIntegrationsStatus(ctx, userID)
+}

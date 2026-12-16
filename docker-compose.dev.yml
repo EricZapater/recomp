@@ -1,0 +1,78 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-recomp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-recomp}
+      POSTGRES_DB: ${POSTGRES_DB:-recomp}
+    ports:
+      - "5432:5432"
+    volumes:
+      - recomp_pg_data:/var/lib/postgresql/data
+      - ./db/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-recomp} -d ${POSTGRES_DB:-recomp}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      recomp_net:
+        aliases:
+          - postgres
+
+  recomp-backend:
+    build:
+      context: .
+      dockerfile: ./backend/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env.backend
+    environment:
+      - TZ=Europe/Madrid
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      recomp-garmin-worker:
+        condition: service_started
+    volumes:
+      - ./uploads:/app/uploads
+      - ./prompts:/app/prompts:ro
+      - ./schemas:/app/schemas:ro
+      - ./data:/app/data:ro
+    networks:
+      - recomp_net
+
+  recomp-garmin-worker:
+    build: ./garmin-worker
+    restart: unless-stopped
+    env_file:
+      - .env.garmin
+    environment:
+      - TZ=Europe/Madrid
+    volumes:
+      - recomp_garmin_tokens:/data/garmin_tokens
+    networks:
+      - recomp_net
+
+  recomp-frontend:
+    build:
+      context: .
+      dockerfile: ./frontend/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      - recomp-backend
+    networks:
+      - recomp_net
+
+volumes:
+  recomp_pg_data:
+  recomp_garmin_tokens:
+
+networks:
+  recomp_net:
+    driver: bridge

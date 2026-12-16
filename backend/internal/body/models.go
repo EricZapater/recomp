@@ -1,0 +1,58 @@
+package body
+
+import (
+	"time"
+
+	"recomp/backend/internal/settings"
+)
+
+// BodyMetric mirrors body_metrics with presigned photo URLs.
+type BodyMetric struct {
+	ID               int64     `json:"id"`
+	UserID           string    `json:"user_id"`
+	RecordedAt       string    `json:"recorded_at"`
+	WeightKG         *float64  `json:"weight_kg"`
+	WaistCM          *float64  `json:"waist_cm"`
+	BodyFatEstPct    *float64  `json:"body_fat_est_pct"`
+	BodyFatRange     *string   `json:"body_fat_range"`
+	FrontPhotoKey    *string   `json:"front_photo_key,omitempty"`
+	SidePhotoKey     *string   `json:"side_photo_key,omitempty"`
+	FrontPhotoURL    *string   `json:"front_photo_url,omitempty"`
+	SidePhotoURL     *string   `json:"side_photo_url,omitempty"`
+	AIVisualAnalysis *string   `json:"ai_visual_analysis"`
+	Notes            *string   `json:"notes"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+// BodyTrendPoint holds chart series points including the 7-day moving average weight.
+type BodyTrendPoint struct {
+	RecordedAt    string   `json:"recorded_at"`
+	WeightKG      *float64 `json:"weight_kg"`
+	MovingAvg7D   *float64 `json:"moving_avg_7d"`
+	WaistCM       *float64 `json:"waist_cm"`
+	BodyFatEstPct *float64 `json:"body_fat_est_pct"`
+}
+
+// BodyProgressAIResult mirrors schemas/body_progress_schema.json.
+type BodyProgressAIResult struct {
+	EstimatedBodyFatPct float64 `json:"estimated_body_fat_pct"`
+	BodyFatRange        string  `json:"body_fat_range"`
+	ReportMarkdown      string  `json:"report_markdown"`
+}
+
+// BodyMetricsListResponse is returned by GET /api/body-metrics.
+type BodyMetricsListResponse struct {
+	Metrics           []BodyMetric         `json:"metrics"`
+	Trends            []BodyTrendPoint     `json:"trends"`
+	Milestones        []settings.Milestone `json:"milestones"`
+	InitialWeightKG   *float64             `json:"initial_weight_kg"`
+	InitialBodyFatPct *float64             `json:"initial_body_fat_pct"`
+}
+
+// BodyAnalyzeResponse is returned by POST /api/body-metrics/analyze.
+type BodyAnalyzeResponse struct {
+	Mode     string               `json:"mode"`
+	Metric   *BodyMetric          `json:"metric"`
+	Analysis BodyProgressAIResult `json:"analysis"`
+}

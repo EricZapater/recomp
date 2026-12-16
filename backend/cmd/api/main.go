@@ -1,0 +1,220 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net/http"
+	"path/filepath"
+
+	"github.com/gin-gonic/gin"
+
+	"recomp/backend/internal/admin"
+	"recomp/backend/internal/auth"
+	"recomp/backend/internal/body"
+	"recomp/backend/internal/chat"
+	"recomp/backend/internal/config"
+	"recomp/backend/internal/crypto"
+	"recomp/backend/internal/dashboard"
+	"recomp/backend/internal/db"
+	"recomp/backend/internal/gemini"
+	"recomp/backend/internal/media"
+	"recomp/backend/internal/nutrition"
+	"recomp/backend/internal/reminders"
+	"recomp/backend/internal/settings"
+	"recomp/backend/internal/storage"
+	"recomp/backend/internal/webpush"
+	"recomp/backend/internal/workouts"
+)
+
+func main() {
+	cfg := config.Load()
+	gin.SetMode(cfg.GinMode)
+
+	ctx := context.Background()
+	conn, err := db.Connect(cfg)
+	if err != nil {
+		log.Fatalf("Error connectant a PostgreSQL: %v", err)
+	}
+	defer conn.Close()
+	log.Println("Connexió establerta amb PostgreSQL.")
+
+	migrationsDir := filepath.Join(cfg.AssetsDir, "db")
+	if err := db.AutoMigrate(ctx, conn, migrationsDir); err != nil {
+		log.Fatalf("Error aplicant migracions SQL: %v", err)
+	}
+
+	cipher := crypto.NewCipher(cfg.EncryptionKey)
+	st := storage.NewStorage(cfg)
+	geminiClient := gemini.NewClient(cfg.GeminiAPIKey)
+
+	authRepo := auth.NewRepository(conn)
+	authService := auth.NewService(authRepo, cfg)
+	if err := authService.BootstrapMasterIfConfigured(ctx, cfg); err != nil {
+		log.Fatalf("Error inicialitzant usuari master: %v", err)
+	}
+	authHandler := auth.NewHandler(authService)
+
+	settingsRepo := settings.NewRepository(conn)
+	settingsService := settings.NewService(settingsRepo, cipher, cfg)
+	settingsHandler := settings.NewHandler(settingsService)
+
+	adminRepo := admin.NewRepository(conn)
+	adminService := admin.NewService(adminRepo, cfg)
+	adminHandler := admin.NewHandler(adminService)
+
+	nutritionRepo := nutrition.NewRepository(conn)
+	nutritionService := nutrition.NewService(nutritionRepo, st)
+	nutritionService.ConfigureAI(geminiClient, cfg.AssetsDir, cfg.GeminiMealModel)
+	nutritionHandler := nutrition.NewHandler(nutritionService)
+
+	bodyRepo := body.NewRepository(conn)
+	bodyService := body.NewService(bodyRepo, settingsRepo, st, geminiClient, cfg.AssetsDir, cfg.GeminiProgressModel)
+	bodyHandler := body.NewHandler(bodyService)
+
+	dashboardRepo := dashboard.NewRepository(conn)
+	dashboardService := dashboard.NewService(dashboardRepo, settingsRepo, nutritionRepo, nutritionService, st)
+	dashboardHandler := dashboard.NewHandler(dashboardService)
+
+	workoutsRepo := workouts.NewRepository(conn)
+	hevyClient := workouts.NewHevyClient()
+	garminClient := workouts.NewGarminClient(cfg.GarminWorkerURL, cfg.GarminWorkerSecret)
+	workoutsService := workouts.NewService(workoutsRepo, cipher, hevyClient, garminClient)
+	workoutsHandler := workouts.NewHandler(workoutsService)
+
+	chatRepo := chat.NewRepository(conn)
+	chatToolExec := chat.NewToolExecutor(conn, settingsRepo, dashboardService, nutritionService, workoutsService, bodyRepo)
+	chatService := chat.NewService(chatRepo, settingsRepo, chatToolExec, geminiClient, cfg.AssetsDir, cfg.GeminiCoachModel)
+	chatHandler := chat.NewHandler(chatService)
+
+	mediaHandler := media.NewHandler(st)
+
+	pushRepo := webpush.NewRepository(conn)
+	pushSvc, err := webpush.NewService(ctx, pushRepo, cfg.VAPIDPublicKey, cfg.VAPIDPrivateKey, cfg.VAPIDSubject)
+	if err != nil {
+		log.Fatalf("Error inicialitzant servei Web Push: %v", err)
+	}
+	pushHandler := webpush.NewHandler(pushSvc, pushRepo)
+	remindersSvc := reminders.NewService(conn, pushSvc, pushRepo)
+
+	schedCtx, schedCancel := context.WithCancel(ctx)
+	defer schedCancel()
+	workouts.StartSyncScheduler(schedCtx, workoutsService)
+	reminders.StartScheduler(schedCtx, remindersSvc)
+
+	router := gin.Default()
+	router.MaxMultipartMemory = 20 << 20 // 20 MiB
+
+	healthHandler := func(c *gin.Context) {
+		dbStatus := "connected"
+		if err := conn.PingContext(c.Request.Context()); err != nil {
+			dbStatus = "disconnected"
+		}
+		storageMode := "local"
+		if st.UseR2() {
+			storageMode = "r2"
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"status":   "ok",
+			"app":      "recomp-backend",
+			"database": dbStatus,
+			"storage":  storageMode,
+		})
+	}
+
+	router.GET("/health", healthHandler)
+
+	api := router.Group("/api")
+	{
+		api.GET("/health", healthHandler)
+
+		// Rutes públiques d'autenticació i bootstrap inicial
+		api.GET("/auth/setup-status", authHandler.SetupStatus)
+		api.POST("/auth/setup", authHandler.Setup)
+		api.POST("/auth/login", authHandler.Login)
+		api.POST("/auth/refresh", authHandler.Refresh)
+		api.POST("/auth/logout", authHandler.Logout)
+
+		// Rutes autenticades
+		protected := api.Group("")
+		protected.Use(auth.AuthMiddleware(cfg.JWTSecret))
+		{
+			protected.GET("/auth/me", authHandler.Me)
+			protected.PATCH("/auth/password", authHandler.ChangePassword)
+
+			protected.GET("/settings", settingsHandler.GetSettings)
+			protected.PUT("/settings", settingsHandler.UpdateSettings)
+			protected.POST("/settings/import-defaults", settingsHandler.ImportDefaults)
+
+			protected.GET("/integrations", settingsHandler.GetIntegrations)
+			protected.PUT("/integrations", settingsHandler.UpdateIntegrations)
+
+			protected.GET("/dashboard", dashboardHandler.GetDashboard)
+
+			protected.GET("/meal-templates", nutritionHandler.ListTemplates)
+			protected.POST("/meal-templates", nutritionHandler.CreateTemplate)
+			protected.PUT("/meal-templates/:id", nutritionHandler.UpdateTemplate)
+			protected.DELETE("/meal-templates/:id", nutritionHandler.DeleteTemplate)
+
+			protected.GET("/carb-equivalents", nutritionHandler.ListCarbEquivalents)
+			protected.POST("/carb-equivalents", nutritionHandler.CreateCarbEquivalent)
+			protected.PUT("/carb-equivalents/:id", nutritionHandler.UpdateCarbEquivalent)
+			protected.DELETE("/carb-equivalents/:id", nutritionHandler.DeleteCarbEquivalent)
+
+			protected.GET("/meals", nutritionHandler.ListMeals)
+			protected.GET("/meals/recent", nutritionHandler.ListRecentMeals)
+			protected.POST("/meals/analyze", nutritionHandler.AnalyzeMeal)
+			protected.POST("/meals", nutritionHandler.CreateMeal)
+			protected.PATCH("/meals/:id", nutritionHandler.UpdateMeal)
+			protected.DELETE("/meals/:id", nutritionHandler.DeleteMeal)
+
+			protected.GET("/body-metrics", bodyHandler.ListMetrics)
+			protected.POST("/body-metrics", bodyHandler.UpsertMetric)
+			protected.PUT("/body-metrics/:date", bodyHandler.UpsertMetric)
+			protected.DELETE("/body-metrics/:date", bodyHandler.DeleteMetric)
+			protected.DELETE("/body-metrics/:date/photo/:side", bodyHandler.DeletePhoto)
+			protected.POST("/body-metrics/analyze", bodyHandler.AnalyzeProgress)
+
+			protected.POST("/sync/hevy", workoutsHandler.SyncHevy)
+			protected.POST("/sync/garmin", workoutsHandler.SyncGarmin)
+			protected.POST("/sync/garmin/mfa", workoutsHandler.SubmitGarminMFA)
+			protected.GET("/workouts", workoutsHandler.ListWorkouts)
+			protected.GET("/workouts/:id", workoutsHandler.GetWorkout)
+			protected.GET("/daily-activity", workoutsHandler.ListDailyActivity)
+			protected.GET("/workout-plan", workoutsHandler.ListWorkoutPlans)
+			protected.PUT("/workout-plan/:day", workoutsHandler.UpsertWorkoutPlanDay)
+			protected.DELETE("/workout-plan/:day", workoutsHandler.DeleteWorkoutPlanDay)
+
+			protected.GET("/chat/sessions", chatHandler.ListSessions)
+			protected.POST("/chat/sessions", chatHandler.CreateSession)
+			protected.DELETE("/chat/sessions/:id", chatHandler.DeleteSession)
+			protected.GET("/chat/sessions/:id/messages", chatHandler.ListMessages)
+			protected.POST("/chat/sessions/:id/messages", chatHandler.StreamMessage)
+
+			protected.GET("/media/*key", mediaHandler.GetObject)
+
+			protected.GET("/push/vapid-key", pushHandler.GetVAPIDKey)
+			protected.GET("/push/status", pushHandler.GetStatus)
+			protected.POST("/push/subscribe", pushHandler.Subscribe)
+			protected.DELETE("/push/subscribe", pushHandler.Unsubscribe)
+			protected.POST("/push/test", pushHandler.SendTest)
+
+			// Rutes exclusives del rol master
+			masterGroup := protected.Group("/admin")
+			masterGroup.Use(auth.RequireMaster())
+			{
+				masterGroup.GET("/users", adminHandler.ListUsers)
+				masterGroup.POST("/users", adminHandler.CreateUser)
+				masterGroup.PATCH("/users/:id", adminHandler.UpdateUser)
+				masterGroup.POST("/users/:id/reset-password", adminHandler.ResetPassword)
+				masterGroup.DELETE("/users/:id", adminHandler.DeleteUser)
+			}
+		}
+	}
+
+	addr := fmt.Sprintf(":%s", cfg.Port)
+	log.Printf("Servidor recomp-backend escoltant a %s", addr)
+	if err := router.Run(addr); err != nil {
+		log.Fatalf("Error engegant el servidor: %v", err)
+	}
+}

@@ -1,0 +1,45 @@
+{
+  "type": "OBJECT",
+  "properties": {
+    "meal_summary": {
+      "type": "STRING",
+      "description": "Resum curt de l'àpat detectat en 1 frase (ex: Pit de pollastre a la planxa amb arròs blanc i bròquil)."
+    },
+    "items": {
+      "type": "ARRAY",
+      "description": "Llista desglossada d'ingredients detectats.",
+      "items": {
+        "type": "OBJECT",
+        "properties": {
+          "name": { "type": "STRING" },
+          "estimated_grams": { "type": "INTEGER" },
+          "kcal": { "type": "INTEGER" },
+          "protein_g": { "type": "NUMBER" },
+          "carbs_g": { "type": "NUMBER" },
+          "fat_g": { "type": "NUMBER" }
+        },
+        "required": ["name", "estimated_grams", "kcal", "protein_g", "carbs_g", "fat_g"]
+      }
+    },
+    "totals": {
+      "type": "OBJECT",
+      "properties": {
+        "kcal": { "type": "INTEGER" },
+        "protein_g": { "type": "NUMBER" },
+        "carbs_g": { "type": "NUMBER" },
+        "fat_g": { "type": "NUMBER" }
+      },
+      "required": ["kcal", "protein_g", "carbs_g", "fat_g"]
+    },
+    "confidence": {
+      "type": "STRING",
+      "enum": ["low", "medium", "high"],
+      "description": "Nivell de confiança segons la claredat de la foto i si hi ha descripció textual."
+    },
+    "notes": {
+      "type": "STRING",
+      "description": "Observacions sobre assumptes aplicats (ex: oli afegit estimat, dubtes amb salses)."
+    }
+  },
+  "required": ["meal_summary", "items", "totals", "confidence", "notes"]
+}
