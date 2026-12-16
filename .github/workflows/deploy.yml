@@ -158,7 +158,8 @@ jobs:
             set -e
             mkdir -p /opt/apps/recomp
             cd /opt/apps/recomp
-            touch -a .env.backend .env.garmin
+            [ -f .env.backend ] || touch .env.backend
+            [ -f .env.garmin ] || touch .env.garmin
             echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
             docker compose pull
             docker compose up -d --remove-orphans || (sleep 4 && docker compose up -d --remove-orphans)
