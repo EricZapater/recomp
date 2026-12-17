@@ -1,7 +1,8 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Camera, History, Pencil, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import { analyzeMeal } from '../../api/nutrition';
 import { AuthImage } from '../AuthImage';
+import { PhotoInput } from '../PhotoInput';
 import type {
   AnalyzeMealResponse,
   CreateMealPayload,
@@ -45,7 +46,7 @@ export function MealsDiaryTab({
 
   // AI analyzer state
   const [aiFile, setAiFile] = useState<File | null>(null);
-  const [aiPreviewUrl, setAiPreviewUrl] = useState<string | null>(null);
+  const [aiPhotoProcessing, setAiPhotoProcessing] = useState(false);
   const [aiText, setAiText] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -80,13 +81,6 @@ export function MealsDiaryTab({
   const [editCarbs, setEditCarbs] = useState('0');
   const [editFat, setEditFat] = useState('0');
   const [savingEdit, setSavingEdit] = useState(false);
-
-  const handleAIFileChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0] ?? null;
-    setAiFile(file);
-    if (aiPreviewUrl) URL.revokeObjectURL(aiPreviewUrl);
-    setAiPreviewUrl(file ? URL.createObjectURL(file) : null);
-  };
 
   const applyMealEstimation = (providerKey: string, analysis: AnalyzeMealResponse['analysis']) => {
     setSelectedAIProvider(providerKey);
@@ -162,8 +156,6 @@ export function MealsDiaryTab({
       });
       setAiResult(null);
       setAiFile(null);
-      if (aiPreviewUrl) URL.revokeObjectURL(aiPreviewUrl);
-      setAiPreviewUrl(null);
       setAiText('');
       setShowAIForm(false);
     } finally {
@@ -339,26 +331,13 @@ export function MealsDiaryTab({
 
           {!aiResult ? (
             <form onSubmit={handleAnalyzeSubmit} className="space-y-3">
-              <div>
-                <label htmlFor="ai-meal-photo" className="mb-1 block text-xs text-slate-400">
-                  Foto del plat (opcional si poses text)
-                </label>
-                <input
-                  id="ai-meal-photo"
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  onChange={handleAIFileChange}
-                  className="block w-full text-xs text-slate-300 file:mr-3 file:rounded-xl file:border-0 file:bg-slate-800 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-slate-100 hover:file:bg-slate-700"
-                />
-                {aiPreviewUrl && (
-                  <img
-                    src={aiPreviewUrl}
-                    alt="Previsualització de l'àpat"
-                    className="mt-2 max-h-48 w-full rounded-xl object-cover"
-                  />
-                )}
-              </div>
+              <PhotoInput
+                label="Foto del plat (opcional si poses text)"
+                file={aiFile}
+                onChange={setAiFile}
+                onProcessingChange={setAiPhotoProcessing}
+                disabled={analyzing}
+              />
 
               <div>
                 <label htmlFor="ai-meal-desc" className="mb-1 block text-xs text-slate-400">
@@ -376,7 +355,7 @@ export function MealsDiaryTab({
 
               <button
                 type="submit"
-                disabled={analyzing || (!aiFile && !aiText.trim())}
+                disabled={analyzing || aiPhotoProcessing || (!aiFile && !aiText.trim())}
                 className="min-h-[44px] w-full rounded-xl bg-emerald-500 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
               >
                 {analyzing ? 'Analitzant amb la IA...' : 'Analitzar amb IA'}

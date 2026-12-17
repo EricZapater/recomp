@@ -8,6 +8,7 @@ import {
 } from '../api/body';
 import { TrendCharts } from '../components/progress/TrendCharts';
 import { VisualComparator } from '../components/progress/VisualComparator';
+import { PhotoInput } from '../components/PhotoInput';
 import type { BodyAnalyzeResponse, BodyMetricsResponse, BodyProviderAnalysis } from '../types/api';
 import { getTodayLocalISO } from '../utils/dates';
 
@@ -36,6 +37,8 @@ export function ProgressPage() {
   const [showAIReview, setShowAIReview] = useState(false);
   const [frontFile, setFrontFile] = useState<File | null>(null);
   const [sideFile, setSideFile] = useState<File | null>(null);
+  const [frontPhotoProcessing, setFrontPhotoProcessing] = useState(false);
+  const [sidePhotoProcessing, setSidePhotoProcessing] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [latestAnalysis, setLatestAnalysis] = useState<BodyAnalyzeResponse | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<string>('gemini');
@@ -238,35 +241,31 @@ export function ProgressPage() {
             <h2>Revisió visual amb IA ({recDate})</h2>
           </div>
           <p className="text-xs text-slate-400">
-            Puja foto frontal i/o lateral (es redimensionen a 1024px i es desen al teu bucket privat).
+            Fes o puja foto frontal i/o lateral (s&apos;optimitzen a 1024px abans de pujar i es desen al teu bucket privat).
           </p>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label htmlFor="bp-front" className="mb-1 block text-xs text-slate-400">Foto frontal</label>
-              <input
-                id="bp-front"
-                type="file"
-                accept="image/*"
-                onChange={(e) => setFrontFile(e.target.files?.[0] ?? null)}
-                className="block w-full text-xs text-slate-300 file:mr-2 file:rounded-xl file:border-0 file:bg-slate-800 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-slate-100"
-              />
-            </div>
-            <div>
-              <label htmlFor="bp-side" className="mb-1 block text-xs text-slate-400">Foto lateral</label>
-              <input
-                id="bp-side"
-                type="file"
-                accept="image/*"
-                onChange={(e) => setSideFile(e.target.files?.[0] ?? null)}
-                className="block w-full text-xs text-slate-300 file:mr-2 file:rounded-xl file:border-0 file:bg-slate-800 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-slate-100"
-              />
-            </div>
+            <PhotoInput
+              label="Foto frontal"
+              file={frontFile}
+              onChange={setFrontFile}
+              onProcessingChange={setFrontPhotoProcessing}
+              disabled={analyzing}
+              previewClassName="max-h-40"
+            />
+            <PhotoInput
+              label="Foto lateral"
+              file={sideFile}
+              onChange={setSideFile}
+              onProcessingChange={setSidePhotoProcessing}
+              disabled={analyzing}
+              previewClassName="max-h-40"
+            />
           </div>
 
           <button
             type="submit"
-            disabled={analyzing || (!frontFile && !sideFile)}
+            disabled={analyzing || frontPhotoProcessing || sidePhotoProcessing || (!frontFile && !sideFile)}
             className="min-h-[44px] w-full rounded-xl bg-emerald-500 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
           >
             {analyzing ? 'Pujant i analitzant amb IA...' : 'Analitzar composició corporal'}
