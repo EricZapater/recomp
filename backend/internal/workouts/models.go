@@ -5,26 +5,29 @@ import (
 	"time"
 )
 
-// Workout represents a synced Hevy, Garmin, or merged workout session.
+// Workout represents a synced Hevy, Garmin, COROS, Health Connect, or merged workout session.
 type Workout struct {
-	ID               int64           `json:"id"`
-	UserID           string          `json:"user_id"`
-	Source           string          `json:"source"`
-	ExternalID       string          `json:"external_id"`
-	HevyExternalID   *string         `json:"hevy_external_id,omitempty"`
-	GarminExternalID *string         `json:"garmin_external_id,omitempty"`
-	ActivityType     *string         `json:"activity_type"`
-	StartedAt        time.Time       `json:"started_at"`
-	EndedAt          *time.Time      `json:"ended_at"`
-	DurationMinutes  *int            `json:"duration_minutes"`
-	Title            *string         `json:"title"`
-	TotalVolumeKG    *float64        `json:"total_volume_kg"`
-	AvgHR            *int            `json:"avg_hr"`
-	CaloriesBurned   *int            `json:"calories_burned"`
-	RawPayload       json.RawMessage `json:"raw_payload"`
-	GarminPayload    json.RawMessage `json:"garmin_payload,omitempty"`
-	CreatedAt        time.Time       `json:"created_at"`
-	UpdatedAt        time.Time       `json:"updated_at"`
+	ID                      int64           `json:"id"`
+	UserID                  string          `json:"user_id"`
+	Source                  string          `json:"source"`
+	ExternalID              string          `json:"external_id"`
+	HevyExternalID          *string         `json:"hevy_external_id,omitempty"`
+	GarminExternalID        *string         `json:"garmin_external_id,omitempty"`
+	CorosExternalID         *string         `json:"coros_external_id,omitempty"`
+	HealthConnectExternalID *string         `json:"health_connect_external_id,omitempty"`
+	WearableSource          *string         `json:"wearable_source,omitempty"`
+	ActivityType            *string         `json:"activity_type"`
+	StartedAt               time.Time       `json:"started_at"`
+	EndedAt                 *time.Time      `json:"ended_at"`
+	DurationMinutes         *int            `json:"duration_minutes"`
+	Title                   *string         `json:"title"`
+	TotalVolumeKG           *float64        `json:"total_volume_kg"`
+	AvgHR                   *int            `json:"avg_hr"`
+	CaloriesBurned          *int            `json:"calories_burned"`
+	RawPayload              json.RawMessage `json:"raw_payload"`
+	GarminPayload           json.RawMessage `json:"garmin_payload,omitempty"`
+	CreatedAt               time.Time       `json:"created_at"`
+	UpdatedAt               time.Time       `json:"updated_at"`
 }
 
 // DailyActivity mirrors the daily_activity table synced from Garmin.
@@ -71,6 +74,28 @@ type SyncGarminResult struct {
 	DailySynced    int    `json:"daily_synced"`
 	WorkoutsSynced int    `json:"workouts_synced"`
 	Merged         int    `json:"merged"`
+}
+
+// SyncCorosResult summarizes a COROS MCP sync execution.
+type SyncCorosResult struct {
+	DailySynced    int      `json:"daily_synced"`
+	WorkoutsSynced int      `json:"workouts_synced"`
+	Merged         int      `json:"merged"`
+	Warnings       []string `json:"warnings,omitempty"`
+}
+
+// HealthIngestResult summarizes a Google Health Connect webhook ingest or file import.
+type HealthIngestResult struct {
+	DailySynced    int `json:"daily_synced"`
+	WorkoutsSynced int `json:"workouts_synced"`
+	Merged         int `json:"merged"`
+}
+
+// HealthConnectTokenResponse exposes the user's personal webhook token and ingest URL.
+type HealthConnectTokenResponse struct {
+	Configured bool    `json:"configured"`
+	Token      *string `json:"token,omitempty"`
+	WebhookURL string  `json:"webhook_url"`
 }
 
 // HevySet represents one set in a Hevy exercise payload.

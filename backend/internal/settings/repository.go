@@ -52,15 +52,21 @@ type UserSettings struct {
 
 // IntegrationsStatus exposes non-secret integration configuration and sync health.
 type IntegrationsStatus struct {
-	HevyConfigured   bool       `json:"hevy_configured"`
-	HevyLastSyncAt   *time.Time `json:"hevy_last_sync_at"`
-	HevyLastError    *string    `json:"hevy_last_error"`
-	GarminConfigured bool       `json:"garmin_configured"`
-	GarminEmail      *string    `json:"garmin_email"`
-	GarminLastSyncAt *time.Time `json:"garmin_last_sync_at"`
-	GarminLastError  *string    `json:"garmin_last_error"`
-	GarminMFAPending bool       `json:"garmin_mfa_pending"`
-	UpdatedAt        time.Time  `json:"updated_at"`
+	HevyConfigured          bool       `json:"hevy_configured"`
+	HevyLastSyncAt          *time.Time `json:"hevy_last_sync_at"`
+	HevyLastError           *string    `json:"hevy_last_error"`
+	GarminConfigured        bool       `json:"garmin_configured"`
+	GarminEmail             *string    `json:"garmin_email"`
+	GarminLastSyncAt        *time.Time `json:"garmin_last_sync_at"`
+	GarminLastError         *string    `json:"garmin_last_error"`
+	GarminMFAPending        bool       `json:"garmin_mfa_pending"`
+	CorosConfigured         bool       `json:"coros_configured"`
+	CorosLastSyncAt         *time.Time `json:"coros_last_sync_at"`
+	CorosLastError          *string    `json:"coros_last_error"`
+	HealthConnectConfigured bool       `json:"health_connect_configured"`
+	HealthConnectLastSyncAt *time.Time `json:"health_connect_last_sync_at"`
+	HealthConnectLastError  *string    `json:"health_connect_last_error"`
+	UpdatedAt               time.Time  `json:"updated_at"`
 }
 
 // Repository manages persistence for user_settings, user_integrations, and default imports.
@@ -241,19 +247,26 @@ func (r *Repository) GetIntegrationsStatus(ctx context.Context, userID string) (
 
 	var st IntegrationsStatus
 	var hevyEnc, hevyErr, garminEmail, garminPassEnc, garminErr sql.NullString
-	var hevySync, garminSync sql.NullTime
+	var corosAccessEnc, corosErr, hcTokenHash, hcErr sql.NullString
+	var hevySync, garminSync, corosSync, hcSync sql.NullTime
 
 	err := r.db.QueryRowContext(ctx, `
 		SELECT hevy_api_key_enc, hevy_last_sync_at, hevy_last_error,
 		       garmin_email, garmin_password_enc, garmin_last_sync_at, garmin_last_error,
-		       garmin_mfa_pending, updated_at
+		       garmin_mfa_pending,
+		       coros_access_token_enc, coros_last_sync_at, coros_last_error,
+		       health_ingest_token_hash, health_ingest_last_sync_at, health_ingest_last_error,
+		       updated_at
 		FROM user_integrations
 		WHERE user_id = $1`,
 		userID,
 	).Scan(
 		&hevyEnc, &hevySync, &hevyErr,
 		&garminEmail, &garminPassEnc, &garminSync, &garminErr,
-		&st.GarminMFAPending, &st.UpdatedAt,
+		&st.GarminMFAPending,
+		&corosAccessEnc, &corosSync, &corosErr,
+		&hcTokenHash, &hcSync, &hcErr,
+		&st.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &IntegrationsStatus{}, nil
@@ -281,6 +294,24 @@ func (r *Repository) GetIntegrationsStatus(ctx context.Context, userID string) (
 	}
 	if garminErr.Valid {
 		st.GarminLastError = &garminErr.String
+	}
+
+	st.CorosConfigured = corosAccessEnc.Valid && corosAccessEnc.String != ""
+	if corosSync.Valid {
+		t := corosSync.Time
+		st.CorosLastSyncAt = &t
+	}
+	if corosErr.Valid {
+		st.CorosLastError = &corosErr.String
+	}
+
+	st.HealthConnectConfigured = hcTokenHash.Valid && hcTokenHash.String != ""
+	if hcSync.Valid {
+		t := hcSync.Time
+		st.HealthConnectLastSyncAt = &t
+	}
+	if hcErr.Valid {
+		st.HealthConnectLastError = &hcErr.String
 	}
 	return &st, nil
 }

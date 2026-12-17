@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -12,17 +13,43 @@ import (
 var (
 	ErrWorkoutNotFound     = errors.New("entrenament no trobat")
 	ErrWorkoutPlanNotFound = errors.New("dia de rutina no trobat")
+	ErrOAuthStateNotFound  = errors.New("estat OAuth invàlid o caducat")
 )
 
 // UserIntegrationSecrets stores encrypted credentials for a user.
 type UserIntegrationSecrets struct {
-	UserID            string
-	HevyAPIKeyEnc     string
-	HevyLastSyncAt    *time.Time
-	GarminEmail       string
-	GarminPasswordEnc string
-	GarminLastSyncAt  *time.Time
-	GarminMFAPending  bool
+	UserID                 string
+	HevyAPIKeyEnc          string
+	HevyLastSyncAt         *time.Time
+	GarminEmail            string
+	GarminPasswordEnc      string
+	GarminLastSyncAt       *time.Time
+	GarminMFAPending       bool
+	CorosServerURL         string
+	CorosTokenEndpoint     string
+	CorosClientID          string
+	CorosClientSecretEnc   string
+	CorosAccessTokenEnc    string
+	CorosRefreshTokenEnc   string
+	CorosTokenExpiresAt    *time.Time
+	CorosLastSyncAt        *time.Time
+	HealthIngestTokenHash  string
+	HealthIngestTokenEnc   string
+	HealthIngestLastSyncAt *time.Time
+}
+
+// OAuthState holds temporary PKCE/DCR state while a user completes OAuth authorization.
+type OAuthState struct {
+	State           string
+	UserID          string
+	Provider        string
+	CodeVerifier    string
+	RedirectURI     string
+	ClientID        string
+	ClientSecretEnc string
+	TokenEndpoint   string
+	MCPURL          string
+	ExpiresAt       time.Time
 }
 
 // Repository manages PostgreSQL persistence for workouts, daily activity, workout plans, and sync states.
@@ -38,15 +65,26 @@ func NewRepository(db *sql.DB) *Repository {
 func (r *Repository) GetIntegrationSecrets(ctx context.Context, userID string) (*UserIntegrationSecrets, error) {
 	var s UserIntegrationSecrets
 	var hevyEnc, gEmail, gPassEnc sql.NullString
-	var hevySync, gSync sql.NullTime
+	var cServerURL, cTokenEndpoint, cClientID, cClientSecretEnc, cAccessEnc, cRefreshEnc sql.NullString
+	var hHash, hEnc sql.NullString
+	var hevySync, gSync, cExp, cSync, hSync sql.NullTime
 
 	err := r.db.QueryRowContext(ctx, `
 		SELECT user_id::text, hevy_api_key_enc, hevy_last_sync_at,
-		       garmin_email, garmin_password_enc, garmin_last_sync_at, garmin_mfa_pending
+		       garmin_email, garmin_password_enc, garmin_last_sync_at, garmin_mfa_pending,
+		       coros_server_url, coros_token_endpoint, coros_client_id, coros_client_secret_enc,
+		       coros_access_token_enc, coros_refresh_token_enc, coros_token_expires_at, coros_last_sync_at,
+		       health_ingest_token_hash, health_ingest_token_enc, health_ingest_last_sync_at
 		FROM user_integrations
 		WHERE user_id = $1`,
 		userID,
-	).Scan(&s.UserID, &hevyEnc, &hevySync, &gEmail, &gPassEnc, &gSync, &s.GarminMFAPending)
+	).Scan(
+		&s.UserID, &hevyEnc, &hevySync,
+		&gEmail, &gPassEnc, &gSync, &s.GarminMFAPending,
+		&cServerURL, &cTokenEndpoint, &cClientID, &cClientSecretEnc,
+		&cAccessEnc, &cRefreshEnc, &cExp, &cSync,
+		&hHash, &hEnc, &hSync,
+	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &UserIntegrationSecrets{UserID: userID}, nil
 	}
@@ -69,6 +107,42 @@ func (r *Repository) GetIntegrationSecrets(ctx context.Context, userID string) (
 	if gSync.Valid {
 		t := gSync.Time
 		s.GarminLastSyncAt = &t
+	}
+	if cServerURL.Valid {
+		s.CorosServerURL = cServerURL.String
+	}
+	if cTokenEndpoint.Valid {
+		s.CorosTokenEndpoint = cTokenEndpoint.String
+	}
+	if cClientID.Valid {
+		s.CorosClientID = cClientID.String
+	}
+	if cClientSecretEnc.Valid {
+		s.CorosClientSecretEnc = cClientSecretEnc.String
+	}
+	if cAccessEnc.Valid {
+		s.CorosAccessTokenEnc = cAccessEnc.String
+	}
+	if cRefreshEnc.Valid {
+		s.CorosRefreshTokenEnc = cRefreshEnc.String
+	}
+	if cExp.Valid {
+		t := cExp.Time
+		s.CorosTokenExpiresAt = &t
+	}
+	if cSync.Valid {
+		t := cSync.Time
+		s.CorosLastSyncAt = &t
+	}
+	if hHash.Valid {
+		s.HealthIngestTokenHash = hHash.String
+	}
+	if hEnc.Valid {
+		s.HealthIngestTokenEnc = hEnc.String
+	}
+	if hSync.Valid {
+		t := hSync.Time
+		s.HealthIngestLastSyncAt = &t
 	}
 	return &s, nil
 }
@@ -151,6 +225,177 @@ func (r *Repository) MarkGarminSyncResult(ctx context.Context, userID string, mf
 		WHERE user_id = $1`, userID)
 }
 
+func (r *Repository) ListActiveUsersWithCoros(ctx context.Context) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT ui.user_id::text
+		FROM user_integrations ui
+		JOIN users u ON u.id = ui.user_id
+		WHERE u.is_active = TRUE
+		  AND ui.coros_access_token_enc IS NOT NULL AND ui.coros_access_token_enc <> ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func (r *Repository) SaveCorosTokens(
+	ctx context.Context,
+	userID, serverURL, tokenEndpoint, clientID, clientSecretEnc, accessTokenEnc, refreshTokenEnc string,
+	expiresAt *time.Time,
+) error {
+	if _, err := r.db.ExecContext(ctx, `
+		INSERT INTO user_integrations (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, userID); err != nil {
+		return err
+	}
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE user_integrations
+		SET coros_server_url = $2,
+		    coros_token_endpoint = $3,
+		    coros_client_id = $4,
+		    coros_client_secret_enc = NULLIF($5, ''),
+		    coros_access_token_enc = $6,
+		    coros_refresh_token_enc = COALESCE(NULLIF($7, ''), coros_refresh_token_enc),
+		    coros_token_expires_at = $8,
+		    coros_last_error = NULL,
+		    updated_at = NOW()
+		WHERE user_id = $1`,
+		userID, serverURL, tokenEndpoint, clientID, clientSecretEnc, accessTokenEnc, refreshTokenEnc, expiresAt,
+	)
+	return err
+}
+
+func (r *Repository) MarkCorosSyncResult(ctx context.Context, userID string, syncErr error) {
+	if syncErr != nil {
+		_, _ = r.db.ExecContext(ctx, `
+			UPDATE user_integrations
+			SET coros_last_error = $2, updated_at = NOW()
+			WHERE user_id = $1`, userID, syncErr.Error())
+		return
+	}
+	_, _ = r.db.ExecContext(ctx, `
+		UPDATE user_integrations
+		SET coros_last_sync_at = NOW(), coros_last_error = NULL, updated_at = NOW()
+		WHERE user_id = $1`, userID)
+}
+
+func (r *Repository) ClearCorosIntegration(ctx context.Context, userID string) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE user_integrations
+		SET coros_server_url = NULL,
+		    coros_token_endpoint = NULL,
+		    coros_client_id = NULL,
+		    coros_client_secret_enc = NULL,
+		    coros_access_token_enc = NULL,
+		    coros_refresh_token_enc = NULL,
+		    coros_token_expires_at = NULL,
+		    coros_last_error = NULL,
+		    updated_at = NOW()
+		WHERE user_id = $1`, userID)
+	return err
+}
+
+func (r *Repository) SaveOAuthState(ctx context.Context, st OAuthState) error {
+	_, _ = r.db.ExecContext(ctx, `DELETE FROM oauth_states WHERE expires_at < NOW()`)
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO oauth_states (
+			state, user_id, provider, code_verifier, redirect_uri,
+			client_id, client_secret_enc, token_endpoint, mcp_url, expires_at
+		) VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8, $9, $10)`,
+		st.State, st.UserID, st.Provider, st.CodeVerifier, st.RedirectURI,
+		st.ClientID, st.ClientSecretEnc, st.TokenEndpoint, st.MCPURL, st.ExpiresAt,
+	)
+	return err
+}
+
+func (r *Repository) ConsumeOAuthState(ctx context.Context, state string) (*OAuthState, error) {
+	var st OAuthState
+	var sec sql.NullString
+	err := r.db.QueryRowContext(ctx, `
+		DELETE FROM oauth_states
+		WHERE state = $1 AND expires_at > NOW()
+		RETURNING state, user_id::text, provider, code_verifier, redirect_uri,
+		          client_id, client_secret_enc, token_endpoint, mcp_url, expires_at`,
+		state,
+	).Scan(
+		&st.State, &st.UserID, &st.Provider, &st.CodeVerifier, &st.RedirectURI,
+		&st.ClientID, &sec, &st.TokenEndpoint, &st.MCPURL, &st.ExpiresAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrOAuthStateNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if sec.Valid {
+		st.ClientSecretEnc = sec.String
+	}
+	return &st, nil
+}
+
+func (r *Repository) SetHealthIngestToken(ctx context.Context, userID, tokenHash, tokenEnc string) error {
+	if _, err := r.db.ExecContext(ctx, `
+		INSERT INTO user_integrations (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, userID); err != nil {
+		return err
+	}
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE user_integrations
+		SET health_ingest_token_hash = $2,
+		    health_ingest_token_enc = $3,
+		    health_ingest_last_error = NULL,
+		    updated_at = NOW()
+		WHERE user_id = $1`, userID, tokenHash, tokenEnc)
+	return err
+}
+
+func (r *Repository) ClearHealthIngestToken(ctx context.Context, userID string) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE user_integrations
+		SET health_ingest_token_hash = NULL,
+		    health_ingest_token_enc = NULL,
+		    health_ingest_last_error = NULL,
+		    updated_at = NOW()
+		WHERE user_id = $1`, userID)
+	return err
+}
+
+func (r *Repository) FindUserByHealthIngestTokenHash(ctx context.Context, tokenHash string) (string, error) {
+	var userID string
+	err := r.db.QueryRowContext(ctx, `
+		SELECT ui.user_id::text
+		FROM user_integrations ui
+		JOIN users u ON u.id = ui.user_id
+		WHERE u.is_active = TRUE AND ui.health_ingest_token_hash = $1`,
+		tokenHash,
+	).Scan(&userID)
+	if err != nil {
+		return "", err
+	}
+	return userID, nil
+}
+
+func (r *Repository) MarkHealthIngestSyncResult(ctx context.Context, userID string, syncErr error) {
+	if syncErr != nil {
+		_, _ = r.db.ExecContext(ctx, `
+			UPDATE user_integrations
+			SET health_ingest_last_error = $2, updated_at = NOW()
+			WHERE user_id = $1`, userID, syncErr.Error())
+		return
+	}
+	_, _ = r.db.ExecContext(ctx, `
+		UPDATE user_integrations
+		SET health_ingest_last_sync_at = NOW(), health_ingest_last_error = NULL, updated_at = NOW()
+		WHERE user_id = $1`, userID)
+}
+
 // --- Upsert & Fusion ---
 
 type fusionCandidate struct {
@@ -199,12 +444,12 @@ func (r *Repository) UpsertHevyWorkoutWithFusion(
 		return false, err
 	}
 
-	// 2. Search Garmin-only candidates within +-45 minutes for fusion
+	// 2. Search wearable-only candidates within +-45 minutes for fusion
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, started_at, ended_at, COALESCE(activity_type, '')
 		FROM workouts
 		WHERE user_id = $1
-		  AND source = 'garmin'
+		  AND source IN ('garmin', 'coros', 'health_connect')
 		  AND hevy_external_id IS NULL
 		  AND started_at BETWEEN $2::timestamptz - INTERVAL '45 minutes' AND $2::timestamptz + INTERVAL '45 minutes'
 		ORDER BY ABS(EXTRACT(EPOCH FROM (started_at - $2::timestamptz))) ASC`,
@@ -236,7 +481,8 @@ func (r *Repository) UpsertHevyWorkoutWithFusion(
 		if ShouldFuseWorkouts(startedAt, hevyEnd, cand.StartedAt, cand.EndedAt, cand.ActivityType) {
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE workouts
-				SET source = 'merged',
+				SET wearable_source = COALESCE(wearable_source, source),
+				    source = 'merged',
 				    hevy_external_id = $2,
 				    activity_type = COALESCE(NULLIF(activity_type, ''), 'strength'),
 				    started_at = $3,
@@ -272,6 +518,19 @@ func (r *Repository) UpsertHevyWorkoutWithFusion(
 	return false, tx.Commit()
 }
 
+func wearableExtColumn(provider string) (string, error) {
+	switch provider {
+	case "garmin":
+		return "garmin_external_id", nil
+	case "coros":
+		return "coros_external_id", nil
+	case "health_connect":
+		return "health_connect_external_id", nil
+	default:
+		return "", fmt.Errorf("proveïdor wearable no vàlid: %s", provider)
+	}
+}
+
 func (r *Repository) UpsertGarminWorkoutWithFusion(
 	ctx context.Context,
 	userID string,
@@ -285,38 +544,68 @@ func (r *Repository) UpsertGarminWorkoutWithFusion(
 	calories *int,
 	garminPayload json.RawMessage,
 ) (merged bool, err error) {
+	return r.UpsertWearableWorkoutWithFusion(
+		ctx, userID, "garmin", garminID, activityType, title,
+		startedAt, endedAt, durationMin, avgHR, calories, garminPayload,
+	)
+}
+
+func (r *Repository) UpsertWearableWorkoutWithFusion(
+	ctx context.Context,
+	userID string,
+	provider string,
+	extID string,
+	activityType string,
+	title string,
+	startedAt time.Time,
+	endedAt *time.Time,
+	durationMin int,
+	avgHR *int,
+	calories *int,
+	wearablePayload json.RawMessage,
+) (merged bool, err error) {
+	extCol, err := wearableExtColumn(provider)
+	if err != nil {
+		return false, err
+	}
+	if len(wearablePayload) == 0 {
+		wearablePayload = json.RawMessage(`{}`)
+	}
+
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// 1. Update if this Garmin activity already exists
+	// 1. Update if this wearable activity already exists
 	var existingID int64
 	var existingSource string
-	err = tx.QueryRowContext(ctx, `
-		SELECT id, source FROM workouts WHERE user_id = $1 AND garmin_external_id = $2`,
-		userID, garminID,
+	err = tx.QueryRowContext(ctx, fmt.Sprintf(`
+		SELECT id, source FROM workouts WHERE user_id = $1 AND %s = $2`, extCol),
+		userID, extID,
 	).Scan(&existingID, &existingSource)
 	if err == nil {
 		if existingSource == "merged" {
 			_, err = tx.ExecContext(ctx, `
 				UPDATE workouts
-				SET avg_hr = COALESCE($2, avg_hr),
-				    calories_burned = COALESCE($3, calories_burned),
-				    garmin_payload = $4,
+				SET wearable_source = COALESCE(wearable_source, $2),
+				    avg_hr = COALESCE($3, avg_hr),
+				    calories_burned = COALESCE($4, calories_burned),
+				    garmin_payload = $5,
 				    updated_at = NOW()
 				WHERE id = $1`,
-				existingID, avgHR, calories, garminPayload,
+				existingID, provider, avgHR, calories, wearablePayload,
 			)
 		} else {
 			_, err = tx.ExecContext(ctx, `
 				UPDATE workouts
-				SET activity_type = $2, title = $3, started_at = $4, ended_at = $5,
-				    duration_minutes = $6, avg_hr = $7, calories_burned = $8,
-				    raw_payload = $9, garmin_payload = $9, updated_at = NOW()
+				SET wearable_source = $2,
+				    activity_type = $3, title = $4, started_at = $5, ended_at = $6,
+				    duration_minutes = $7, avg_hr = $8, calories_burned = $9,
+				    raw_payload = $10, garmin_payload = $10, updated_at = NOW()
 				WHERE id = $1`,
-				existingID, activityType, title, startedAt, endedAt, durationMin, avgHR, calories, garminPayload,
+				existingID, provider, activityType, title, startedAt, endedAt, durationMin, avgHR, calories, wearablePayload,
 			)
 		}
 		if err != nil {
@@ -329,14 +618,14 @@ func (r *Repository) UpsertGarminWorkoutWithFusion(
 	}
 
 	// 2. Search Hevy-only candidates within +-45 minutes
-	rows, err := tx.QueryContext(ctx, `
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`
 		SELECT id, started_at, ended_at, COALESCE(activity_type, '')
 		FROM workouts
 		WHERE user_id = $1
 		  AND source = 'hevy'
-		  AND garmin_external_id IS NULL
+		  AND %s IS NULL
 		  AND started_at BETWEEN $2::timestamptz - INTERVAL '45 minutes' AND $2::timestamptz + INTERVAL '45 minutes'
-		ORDER BY ABS(EXTRACT(EPOCH FROM (started_at - $2::timestamptz))) ASC`,
+		ORDER BY ABS(EXTRACT(EPOCH FROM (started_at - $2::timestamptz))) ASC`, extCol),
 		userID, startedAt,
 	)
 	if err != nil {
@@ -357,22 +646,23 @@ func (r *Repository) UpsertGarminWorkoutWithFusion(
 	}
 	rows.Close()
 
-	var garminEnd time.Time
+	var wearableEnd time.Time
 	if endedAt != nil {
-		garminEnd = *endedAt
+		wearableEnd = *endedAt
 	}
 	for _, cand := range candidates {
-		if ShouldFuseWorkouts(cand.StartedAt, cand.EndedAt, startedAt, garminEnd, activityType) {
-			if _, err := tx.ExecContext(ctx, `
+		if ShouldFuseWorkouts(cand.StartedAt, cand.EndedAt, startedAt, wearableEnd, activityType) {
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
 				UPDATE workouts
 				SET source = 'merged',
-				    garmin_external_id = $2,
-				    avg_hr = COALESCE($3, avg_hr),
-				    calories_burned = COALESCE($4, calories_burned),
-				    garmin_payload = $5,
+				    wearable_source = $2,
+				    %s = $3,
+				    avg_hr = COALESCE($4, avg_hr),
+				    calories_burned = COALESCE($5, calories_burned),
+				    garmin_payload = $6,
 				    updated_at = NOW()
-				WHERE id = $1`,
-				cand.ID, garminID, avgHR, calories, garminPayload,
+				WHERE id = $1`, extCol),
+				cand.ID, provider, extID, avgHR, calories, wearablePayload,
 			); err != nil {
 				return false, err
 			}
@@ -380,19 +670,19 @@ func (r *Repository) UpsertGarminWorkoutWithFusion(
 		}
 	}
 
-	// 3. Insert standalone Garmin workout
-	if _, err := tx.ExecContext(ctx, `
+	// 3. Insert standalone wearable workout
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
 		INSERT INTO workouts (
-			user_id, source, external_id, garmin_external_id, activity_type,
+			user_id, source, wearable_source, external_id, %s, activity_type,
 			started_at, ended_at, duration_minutes, title, avg_hr, calories_burned,
 			raw_payload, garmin_payload
 		) VALUES (
-			$1, 'garmin', $2, $3, $4,
-			$5, $6, $7, $8, $9, $10,
-			$11, $11
-		)`,
-		userID, "garmin:"+garminID, garminID, activityType,
-		startedAt, endedAt, durationMin, title, avgHR, calories, garminPayload,
+			$1, $2, $2, $3, $4, $5,
+			$6, $7, $8, $9, $10, $11,
+			$12, $12
+		)`, extCol),
+		userID, provider, provider+":"+extID, extID, activityType,
+		startedAt, endedAt, durationMin, title, avgHR, calories, wearablePayload,
 	); err != nil {
 		return false, err
 	}
@@ -405,8 +695,8 @@ func (r *Repository) UpsertDailyActivity(ctx context.Context, userID string, d G
 		INSERT INTO daily_activity (user_id, activity_date, steps, active_kcal, sleep_minutes, resting_hr, synced_at)
 		VALUES ($1, $2::date, $3, $4, $5, $6, NOW())
 		ON CONFLICT (user_id, activity_date) DO UPDATE SET
-			steps = EXCLUDED.steps,
-			active_kcal = EXCLUDED.active_kcal,
+			steps = CASE WHEN EXCLUDED.steps > 0 THEN EXCLUDED.steps ELSE daily_activity.steps END,
+			active_kcal = CASE WHEN EXCLUDED.active_kcal > 0 THEN EXCLUDED.active_kcal ELSE daily_activity.active_kcal END,
 			sleep_minutes = COALESCE(EXCLUDED.sleep_minutes, daily_activity.sleep_minutes),
 			resting_hr = COALESCE(EXCLUDED.resting_hr, daily_activity.resting_hr),
 			synced_at = NOW()`,
@@ -423,14 +713,14 @@ type rowScanner interface {
 
 func scanWorkout(s rowScanner) (Workout, error) {
 	var w Workout
-	var hevyID, garminID, actType, title sql.NullString
+	var hevyID, garminID, corosID, hcID, wearableSrc, actType, title sql.NullString
 	var endedAt sql.NullTime
 	var durMin, avgHR, cal sql.NullInt64
 	var vol sql.NullFloat64
 	var rawPayload, garminPayload []byte
 
 	err := s.Scan(
-		&w.ID, &w.UserID, &w.Source, &w.ExternalID, &hevyID, &garminID, &actType,
+		&w.ID, &w.UserID, &w.Source, &w.ExternalID, &hevyID, &garminID, &corosID, &hcID, &wearableSrc, &actType,
 		&w.StartedAt, &endedAt, &durMin, &title, &vol, &avgHR, &cal,
 		&rawPayload, &garminPayload, &w.CreatedAt, &w.UpdatedAt,
 	)
@@ -442,6 +732,15 @@ func scanWorkout(s rowScanner) (Workout, error) {
 	}
 	if garminID.Valid {
 		w.GarminExternalID = &garminID.String
+	}
+	if corosID.Valid {
+		w.CorosExternalID = &corosID.String
+	}
+	if hcID.Valid {
+		w.HealthConnectExternalID = &hcID.String
+	}
+	if wearableSrc.Valid {
+		w.WearableSource = &wearableSrc.String
 	}
 	if actType.Valid {
 		w.ActivityType = &actType.String
@@ -481,7 +780,8 @@ func scanWorkout(s rowScanner) (Workout, error) {
 
 func (r *Repository) ListWorkouts(ctx context.Context, userID string, since time.Time, source string) ([]Workout, error) {
 	query := `
-		SELECT id, user_id::text, source, external_id, hevy_external_id, garmin_external_id, activity_type,
+		SELECT id, user_id::text, source, external_id, hevy_external_id, garmin_external_id,
+		       coros_external_id, health_connect_external_id, wearable_source, activity_type,
 		       started_at, ended_at, duration_minutes, title, total_volume_kg, avg_hr, calories_burned,
 		       raw_payload, garmin_payload, created_at, updated_at
 		FROM workouts
@@ -512,7 +812,8 @@ func (r *Repository) ListWorkouts(ctx context.Context, userID string, since time
 
 func (r *Repository) GetWorkout(ctx context.Context, userID string, id int64) (*Workout, error) {
 	row := r.db.QueryRowContext(ctx, `
-		SELECT id, user_id::text, source, external_id, hevy_external_id, garmin_external_id, activity_type,
+		SELECT id, user_id::text, source, external_id, hevy_external_id, garmin_external_id,
+		       coros_external_id, health_connect_external_id, wearable_source, activity_type,
 		       started_at, ended_at, duration_minutes, title, total_volume_kg, avg_hr, calories_burned,
 		       raw_payload, garmin_payload, created_at, updated_at
 		FROM workouts

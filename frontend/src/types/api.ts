@@ -79,6 +79,12 @@ export interface IntegrationsStatus {
   garmin_last_sync_at: string | null;
   garmin_last_error: string | null;
   garmin_mfa_pending: boolean;
+  coros_configured: boolean;
+  coros_last_sync_at: string | null;
+  coros_last_error: string | null;
+  health_connect_configured: boolean;
+  health_connect_last_sync_at: string | null;
+  health_connect_last_error: string | null;
   updated_at: string;
 }
 
@@ -315,7 +321,7 @@ export interface DashboardData {
   storage: 'r2' | 'local';
 }
 
-export type WorkoutSource = 'hevy' | 'garmin' | 'merged';
+export type WorkoutSource = 'hevy' | 'garmin' | 'coros' | 'health_connect' | 'merged';
 export type DayOfWeek = 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday';
 export type SessionType = 'strength' | 'cardio' | 'rest' | 'other';
 
@@ -341,6 +347,9 @@ export interface Workout {
   external_id: string;
   hevy_external_id?: string | null;
   garmin_external_id?: string | null;
+  coros_external_id?: string | null;
+  health_connect_external_id?: string | null;
+  wearable_source?: string | null;
   activity_type: string | null;
   started_at: string;
   ended_at: string | null;
@@ -403,6 +412,25 @@ export interface SyncHevyResult {
 
 export interface SyncGarminResult {
   status: 'ok' | 'mfa_required';
+  daily_synced: number;
+  workouts_synced: number;
+  merged: number;
+}
+
+export interface SyncCorosResult {
+  daily_synced: number;
+  workouts_synced: number;
+  merged: number;
+  warnings?: string[];
+}
+
+export interface HealthConnectTokenResponse {
+  configured: boolean;
+  token?: string | null;
+  webhook_url: string;
+}
+
+export interface HealthIngestResult {
   daily_synced: number;
   workouts_synced: number;
   merged: number;

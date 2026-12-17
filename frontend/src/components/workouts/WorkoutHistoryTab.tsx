@@ -12,7 +12,22 @@ const SOURCE_BADGES: Record<WorkoutSource, { label: string; cls: string }> = {
   merged: { label: 'Hevy + Garmin', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
   hevy: { label: 'Hevy', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
   garmin: { label: 'Garmin', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
+  coros: { label: 'COROS', cls: 'bg-violet-500/15 text-violet-300 border-violet-500/30' },
+  health_connect: { label: 'Health Connect', cls: 'bg-teal-500/15 text-teal-300 border-teal-500/30' },
 };
+
+function resolveBadge(w: Workout): { label: string; cls: string } {
+  if (w.source === 'merged') {
+    if (w.wearable_source === 'coros' || w.coros_external_id) {
+      return { label: 'Hevy + COROS', cls: SOURCE_BADGES.merged.cls };
+    }
+    if (w.wearable_source === 'health_connect' || w.health_connect_external_id) {
+      return { label: 'Hevy + Health Connect', cls: SOURCE_BADGES.merged.cls };
+    }
+    return SOURCE_BADGES.merged;
+  }
+  return SOURCE_BADGES[w.source] ?? SOURCE_BADGES.hevy;
+}
 
 export function WorkoutHistoryTab({ workouts, sourceFilter, onFilterChange }: WorkoutHistoryTabProps) {
   const [expandedId, setExpandedId] = useState<number | null>(null);
@@ -26,6 +41,8 @@ export function WorkoutHistoryTab({ workouts, sourceFilter, onFilterChange }: Wo
             { key: 'merged', label: 'Fusionats' },
             { key: 'hevy', label: 'Hevy' },
             { key: 'garmin', label: 'Garmin' },
+            { key: 'coros', label: 'COROS' },
+            { key: 'health_connect', label: 'Health Connect' },
           ] as const
         ).map((item) => (
           <button
@@ -53,7 +70,7 @@ export function WorkoutHistoryTab({ workouts, sourceFilter, onFilterChange }: Wo
       ) : (
         <div className="space-y-2.5">
           {workouts.map((w) => {
-            const badge = SOURCE_BADGES[w.source];
+            const badge = resolveBadge(w);
             const isExpanded = expandedId === w.id;
             const exercises = Array.isArray(w.raw_payload?.exercises) ? w.raw_payload.exercises : [];
             const dt = new Date(w.started_at);

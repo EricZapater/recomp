@@ -2,8 +2,11 @@ import { apiFetch } from './client';
 import type {
   DailyActivity,
   DayOfWeek,
+  HealthConnectTokenResponse,
+  HealthIngestResult,
   HevyRoutineSummary,
   ImportHevyRoutineAssignment,
+  SyncCorosResult,
   SyncGarminResult,
   SyncHevyResult,
   UpsertPlanDayPayload,
@@ -74,4 +77,40 @@ export async function importHevyRoutines(assignments: ImportHevyRoutineAssignmen
     body: JSON.stringify({ assignments }),
   });
   return res.plan;
+}
+
+export function startCorosOAuth(): Promise<{ authorize_url: string }> {
+  return apiFetch('/api/integrations/coros/connect', { method: 'POST' });
+}
+
+export function disconnectCoros(): Promise<{ ok: boolean }> {
+  return apiFetch('/api/integrations/coros', { method: 'DELETE' });
+}
+
+export function syncCoros(days = 7): Promise<SyncCorosResult> {
+  return apiFetch('/api/sync/coros', {
+    method: 'POST',
+    body: JSON.stringify({ days }),
+  });
+}
+
+export function fetchHealthConnectToken(): Promise<HealthConnectTokenResponse> {
+  return apiFetch('/api/integrations/health-connect/token');
+}
+
+export function regenerateHealthConnectToken(): Promise<HealthConnectTokenResponse> {
+  return apiFetch('/api/integrations/health-connect/token', { method: 'POST' });
+}
+
+export function revokeHealthConnectToken(): Promise<{ ok: boolean }> {
+  return apiFetch('/api/integrations/health-connect/token', { method: 'DELETE' });
+}
+
+export function importHealthConnectFile(file: File): Promise<HealthIngestResult> {
+  const form = new FormData();
+  form.append('file', file);
+  return apiFetch('/api/sync/health-connect/import', {
+    method: 'POST',
+    body: form,
+  });
 }

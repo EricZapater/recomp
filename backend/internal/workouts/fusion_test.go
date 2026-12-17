@@ -34,6 +34,14 @@ func TestShouldFuseWorkouts(t *testing.T) {
 	if ShouldFuseWorkouts(base, base.Add(45*time.Minute), base.Add(35*time.Minute), base.Add(65*time.Minute), "walking") {
 		t.Fatalf("expected 10m overlap walk not to fuse")
 	}
+
+	// COROS & Health Connect strength activity names -> fuse
+	if !ShouldFuseWorkouts(base, base.Add(45*time.Minute), base.Add(5*time.Minute), base.Add(50*time.Minute), "Weightlifting") {
+		t.Fatalf("expected COROS/HC Weightlifting session to fuse")
+	}
+	if !ShouldFuseWorkouts(base, base.Add(45*time.Minute), base.Add(-10*time.Minute), base.Add(35*time.Minute), "Functional Strength") {
+		t.Fatalf("expected Functional Strength session to fuse")
+	}
 }
 
 func TestComputeHevyVolume(t *testing.T) {

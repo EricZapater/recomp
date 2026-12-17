@@ -2,20 +2,48 @@ package workouts
 
 import (
 	"errors"
+	"io"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
 
-// Handler exposes HTTP endpoints for Hevy/Garmin syncing, workouts history, daily activity, and workout plans.
+// Handler exposes HTTP endpoints for Hevy/Garmin/COROS/Health Connect syncing, workouts history, daily activity, and workout plans.
 type Handler struct {
-	service *Service
+	service    *Service
+	appBaseURL string
 }
 
 // NewHandler creates a workouts Handler.
 func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
+}
+
+// SetAppBaseURL configures fallback external URL for OAuth callbacks and webhook hints.
+func (h *Handler) SetAppBaseURL(baseURL string) {
+	h.appBaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+}
+
+func resolveExternalBaseURL(c *gin.Context, fallback string) string {
+	host := strings.TrimSpace(c.GetHeader("X-Forwarded-Host"))
+	if host == "" {
+		host = strings.TrimSpace(c.Request.Host)
+	}
+	if host != "" && !strings.HasPrefix(host, "recomp-backend") {
+		proto := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto"))
+		if c.Request.TLS != nil {
+			proto = "https"
+		} else if !strings.HasPrefix(host, "localhost") && !strings.HasPrefix(host, "127.0.0.1") {
+			proto = "https"
+		} else if proto == "" {
+			proto = "http"
+		}
+		return proto + "://" + host
+	}
+	return strings.TrimRight(strings.TrimSpace(fallback), "/")
 }
 
 type syncHevyRequest struct {
@@ -180,4 +208,165 @@ func (h *Handler) ImportHevyRoutines(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"plan": plan})
+}
+
+// --- COROS MCP OAuth & Sync ---
+
+func (h *Handler) StartCorosOAuth(c *gin.Context) {
+	userID := c.GetString("user_id")
+	baseURL := resolveExternalBaseURL(c, h.appBaseURL)
+	if baseURL == "" {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "No s'ha pogut determinar la URL base del servidor"})
+		return
+	}
+	redirectURI := baseURL + "/api/integrations/coros/callback"
+	authURL, err := h.service.StartCorosOAuth(c.Request.Context(), userID, redirectURI)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"authorize_url": authURL})
+}
+
+func (h *Handler) CorosOAuthCallback(c *gin.Context) {
+	if oauthErr := strings.TrimSpace(c.Query("error")); oauthErr != "" {
+		desc := strings.TrimSpace(c.Query("error_description"))
+		if desc == "" {
+			desc = oauthErr
+		}
+		c.Redirect(http.StatusFound, "/settings?coros=error&msg="+url.QueryEscape(desc))
+		return
+	}
+	code := strings.TrimSpace(c.Query("code"))
+	state := strings.TrimSpace(c.Query("state"))
+	if code == "" || state == "" {
+		c.Redirect(http.StatusFound, "/settings?coros=error&msg="+url.QueryEscape("Falten paràmetres OAuth de COROS"))
+		return
+	}
+	if _, err := h.service.CompleteCorosOAuth(c.Request.Context(), code, state); err != nil {
+		c.Redirect(http.StatusFound, "/settings?coros=error&msg="+url.QueryEscape(err.Error()))
+		return
+	}
+	c.Redirect(http.StatusFound, "/settings?coros=connected")
+}
+
+func (h *Handler) DisconnectCoros(c *gin.Context) {
+	userID := c.GetString("user_id")
+	if err := h.service.DisconnectCoros(c.Request.Context(), userID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error desconnectant COROS"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+type syncCorosRequest struct {
+	Days int `json:"days"`
+}
+
+func (h *Handler) SyncCoros(c *gin.Context) {
+	var req syncCorosRequest
+	_ = c.ShouldBindJSON(&req)
+	userID := c.GetString("user_id")
+	res, err := h.service.SyncCorosForUser(c.Request.Context(), userID, req.Days)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+// --- Google Health Connect Webhook & Importer ---
+
+func (h *Handler) GetHealthConnectToken(c *gin.Context) {
+	userID := c.GetString("user_id")
+	baseURL := resolveExternalBaseURL(c, h.appBaseURL)
+	res, err := h.service.GetHealthConnectToken(c.Request.Context(), userID, baseURL)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error consultant token de Health Connect"})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *Handler) RegenerateHealthConnectToken(c *gin.Context) {
+	userID := c.GetString("user_id")
+	baseURL := resolveExternalBaseURL(c, h.appBaseURL)
+	res, err := h.service.RegenerateHealthConnectToken(c.Request.Context(), userID, baseURL)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error generant token de Health Connect"})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *Handler) RevokeHealthConnectToken(c *gin.Context) {
+	userID := c.GetString("user_id")
+	if err := h.service.RevokeHealthConnectToken(c.Request.Context(), userID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error revocant token de Health Connect"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func extractHealthTokenFromRequest(c *gin.Context) string {
+	if auth := strings.TrimSpace(c.GetHeader("Authorization")); auth != "" {
+		if len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+			return strings.TrimSpace(auth[7:])
+		}
+		return auth
+	}
+	if hdr := strings.TrimSpace(c.GetHeader("X-Health-Token")); hdr != "" {
+		return hdr
+	}
+	return strings.TrimSpace(c.Query("token"))
+}
+
+func (h *Handler) IngestHealthConnect(c *gin.Context) {
+	tok := extractHealthTokenFromRequest(c)
+	if tok == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Falta el token d'autenticació (Bearer o X-Health-Token)"})
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 10<<20))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Error llegint el cos de la petició"})
+		return
+	}
+	res, err := h.service.IngestHealthPayloadByToken(c.Request.Context(), tok, body)
+	if errors.Is(err, ErrHealthTokenInvalid) {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *Handler) ImportHealthConnectFile(c *gin.Context) {
+	fileHeader, err := c.FormFile("file")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Cal adjuntar un fitxer .json, .csv o .zip"})
+		return
+	}
+	f, err := fileHeader.Open()
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "No s'ha pogut obrir el fitxer"})
+		return
+	}
+	defer f.Close()
+
+	data, err := io.ReadAll(io.LimitReader(f, 20<<20))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Error llegint el fitxer"})
+		return
+	}
+	userID := c.GetString("user_id")
+	res, err := h.service.ImportHealthConnectFile(c.Request.Context(), userID, fileHeader.Filename, data)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
 }

@@ -1,6 +1,20 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, BellOff, ChevronDown, ChevronUp, LogOut, Send, Smartphone, Sparkles } from 'lucide-react';
+import {
+  Bell,
+  BellOff,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  ExternalLink,
+  LogOut,
+  RefreshCw,
+  Send,
+  Smartphone,
+  Sparkles,
+  Upload,
+} from 'lucide-react';
 import { changePassword } from '../api/auth';
 import { triggerMorningBriefing } from '../api/chat';
 import { fetchPushStatus, sendTestPush } from '../api/push';
@@ -11,8 +25,17 @@ import {
   updateIntegrations,
   updateSettings,
 } from '../api/settings';
+import {
+  disconnectCoros,
+  fetchHealthConnectToken,
+  importHealthConnectFile,
+  regenerateHealthConnectToken,
+  revokeHealthConnectToken,
+  startCorosOAuth,
+  syncCoros,
+} from '../api/workouts';
 import { useAuthStore } from '../store/authStore';
-import type { AIMode, IntegrationsStatus, UserSettings } from '../types/api';
+import type { AIMode, HealthConnectTokenResponse, IntegrationsStatus, UserSettings } from '../types/api';
 import {
   detectPushEnvironment,
   getActiveBrowserSubscription,
@@ -90,6 +113,14 @@ export function SettingsPage() {
   const [garminPassword, setGarminPassword] = useState('');
   const [savingIntegrations, setSavingIntegrations] = useState(false);
 
+  // COROS MCP & Google Health Connect
+  const [corosBusy, setCorosBusy] = useState(false);
+  const [hcTokenInfo, setHcTokenInfo] = useState<HealthConnectTokenResponse | null>(null);
+  const [hcBusy, setHcBusy] = useState(false);
+  const [showHCGuide, setShowHCGuide] = useState(false);
+  const [copiedField, setCopiedField] = useState<'url' | 'token' | null>(null);
+  const hcFileInputRef = useRef<HTMLInputElement | null>(null);
+
   // Password change
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -148,13 +179,31 @@ export function SettingsPage() {
   };
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const corosParam = params.get('coros');
+    if (corosParam === 'connected') {
+      setFeedback({ type: 'ok', text: 'COROS connectat correctament via MCP OAuth! Prem «Sincronitzar ara» per baixar les dades.' });
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (corosParam === 'error') {
+      const msg = params.get('msg') || 'Error connectant amb COROS';
+      setFeedback({ type: 'err', text: `Error connectant COROS: ${msg}` });
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+
     let active = true;
-    Promise.all([fetchSettings(), fetchIntegrations(), fetchPushStatus().catch(() => null), getActiveBrowserSubscription().catch(() => null)])
-      .then(([s, integ, pStatus, browserSub]) => {
+    Promise.all([
+      fetchSettings(),
+      fetchIntegrations(),
+      fetchHealthConnectToken().catch(() => null),
+      fetchPushStatus().catch(() => null),
+      getActiveBrowserSubscription().catch(() => null),
+    ])
+      .then(([s, integ, hcTok, pStatus, browserSub]) => {
         if (!active) return;
         hydrateSettingsForm(s);
         setIntegrations(integ);
         setGarminEmail(integ.garmin_email ?? '');
+        if (hcTok) setHcTokenInfo(hcTok);
         const count = pStatus ? pStatus.subscriptions_count : 0;
         if (pStatus) setPushSubCount(count);
         setPushSubscribedHere(Boolean(browserSub) && (pStatus ? count > 0 : true));
@@ -281,6 +330,111 @@ export function SettingsPage() {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error esborrant credencials' });
     } finally {
       setSavingIntegrations(false);
+    }
+  };
+
+  const handleConnectCoros = async () => {
+    setCorosBusy(true);
+    setFeedback(null);
+    try {
+      const { authorize_url } = await startCorosOAuth();
+      window.location.href = authorize_url;
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'No s\'ha pogut iniciar OAuth de COROS' });
+      setCorosBusy(false);
+    }
+  };
+
+  const handleSyncCorosNow = async () => {
+    setCorosBusy(true);
+    setFeedback(null);
+    try {
+      const res = await syncCoros(7);
+      setIntegrations(await fetchIntegrations());
+      const warnNote = res.warnings && res.warnings.length > 0 ? ` (${res.warnings.join('; ')})` : '';
+      setFeedback({
+        type: 'ok',
+        text: `COROS sincronitzat: ${res.daily_synced} dies i ${res.workouts_synced} entrenaments (${res.merged} fusionats)${warnNote}.`,
+      });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error sincronitzant COROS' });
+      setIntegrations(await fetchIntegrations().catch(() => integrations));
+    } finally {
+      setCorosBusy(false);
+    }
+  };
+
+  const handleDisconnectCoros = async () => {
+    setCorosBusy(true);
+    setFeedback(null);
+    try {
+      await disconnectCoros();
+      setIntegrations(await fetchIntegrations());
+      setFeedback({ type: 'ok', text: 'COROS desconnectat.' });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error desconnectant COROS' });
+    } finally {
+      setCorosBusy(false);
+    }
+  };
+
+  const handleRegenerateHCToken = async () => {
+    setHcBusy(true);
+    setFeedback(null);
+    try {
+      const res = await regenerateHealthConnectToken();
+      setHcTokenInfo(res);
+      setIntegrations(await fetchIntegrations());
+      setFeedback({ type: 'ok', text: 'Token webhook de Health Connect generat.' });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error generant token' });
+    } finally {
+      setHcBusy(false);
+    }
+  };
+
+  const handleRevokeHCToken = async () => {
+    setHcBusy(true);
+    setFeedback(null);
+    try {
+      await revokeHealthConnectToken();
+      setHcTokenInfo((prev) => (prev ? { ...prev, configured: false, token: null } : null));
+      setIntegrations(await fetchIntegrations());
+      setFeedback({ type: 'ok', text: 'Token de Health Connect revocat.' });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error revocant token' });
+    } finally {
+      setHcBusy(false);
+    }
+  };
+
+  const handleImportHCFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setHcBusy(true);
+    setFeedback(null);
+    try {
+      const res = await importHealthConnectFile(file);
+      setIntegrations(await fetchIntegrations());
+      setFeedback({
+        type: 'ok',
+        text: `Arxiu importat (${file.name}): ${res.daily_synced} dies i ${res.workouts_synced} sessions (${res.merged} fusionades).`,
+      });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error important arxiu de Health Connect' });
+    } finally {
+      setHcBusy(false);
+    }
+  };
+
+  const handleCopyValue = async (field: 'url' | 'token', value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      setTimeout(() => setCopiedField((cur) => (cur === field ? null : cur)), 2000);
+    } catch {
+      setFeedback({ type: 'err', text: 'No s\'ha pogut copiar al porta-retalls' });
     }
   };
 
@@ -862,9 +1016,9 @@ export function SettingsPage() {
         </button>
       </form>
 
-      {/* Integracions Hevy & Garmin */}
+      {/* Integracions Hevy, Garmin, COROS i Health Connect */}
       <form onSubmit={handleSaveIntegrations} className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
-        <h2 className="text-base font-semibold text-white">Integracions Hevy i Garmin Connect</h2>
+        <h2 className="text-base font-semibold text-white">Integracions (Hevy, Garmin, COROS i Health Connect)</h2>
 
         <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
           <div className="flex items-center justify-between">
@@ -965,6 +1119,189 @@ export function SettingsPage() {
         >
           {savingIntegrations ? 'Desant...' : 'Desar integracions'}
         </button>
+
+        {/* COROS MCP OAuth */}
+        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="text-sm font-medium text-white">COROS (MCP oficial · OAuth 2.0)</span>
+              <p className="text-[11px] text-slate-400">
+                Sincronitza entrenaments, passos, son i FC en repòs automàticament sense contrasenya emmagatzemada.
+              </p>
+            </div>
+            <span className={`shrink-0 text-xs ${integrations?.coros_configured ? 'text-violet-300' : 'text-slate-500'}`}>
+              {integrations?.coros_configured ? 'Connectada' : 'No connectada'}
+            </span>
+          </div>
+          {integrations?.coros_last_sync_at && (
+            <p className="text-[11px] text-slate-400">
+              Última sync: {new Date(integrations.coros_last_sync_at).toLocaleString('ca-ES')}
+            </p>
+          )}
+          {integrations?.coros_last_error && (
+            <p className="text-[11px] text-rose-400">Últim error: {integrations.coros_last_error}</p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={corosBusy}
+              onClick={() => void handleConnectCoros()}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-violet-500/20 px-4 text-xs font-semibold text-violet-200 hover:bg-violet-500/30 disabled:opacity-50"
+            >
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{integrations?.coros_configured ? 'Reautoritzar COROS' : 'Connectar amb COROS'}</span>
+            </button>
+            {integrations?.coros_configured && (
+              <>
+                <button
+                  type="button"
+                  disabled={corosBusy}
+                  onClick={() => void handleSyncCorosNow()}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${corosBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <span>Sincronitzar ara</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={corosBusy}
+                  onClick={() => void handleDisconnectCoros()}
+                  className="min-h-[40px] px-2 text-xs font-medium text-rose-400 hover:text-rose-300"
+                >
+                  Desconnectar
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Google Health Connect (Android Webhook + Importador) */}
+        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="text-sm font-medium text-white">Google Health Connect (Android)</span>
+              <p className="text-[11px] text-slate-400">
+                Rep passos, son, FC repòs i sessions via webhook personal o importa arxius .json, .csv o .zip.
+              </p>
+            </div>
+            <span className={`shrink-0 text-xs ${integrations?.health_connect_configured ? 'text-teal-300' : 'text-slate-500'}`}>
+              {integrations?.health_connect_configured ? 'Token actiu' : 'No configurat'}
+            </span>
+          </div>
+          {integrations?.health_connect_last_sync_at && (
+            <p className="text-[11px] text-slate-400">
+              Última ingesta: {new Date(integrations.health_connect_last_sync_at).toLocaleString('ca-ES')}
+            </p>
+          )}
+          {integrations?.health_connect_last_error && (
+            <p className="text-[11px] text-rose-400">Últim error: {integrations.health_connect_last_error}</p>
+          )}
+
+          {hcTokenInfo?.configured && (
+            <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/70 p-3 text-xs">
+              <div>
+                <p className="mb-1 text-[11px] text-slate-400">URL del Webhook (POST)</p>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 truncate rounded-lg bg-slate-950 px-2.5 py-1.5 text-[11px] text-teal-200">
+                    {hcTokenInfo.webhook_url}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyValue('url', hcTokenInfo.webhook_url)}
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-700 px-2.5 text-[11px] text-slate-200 hover:bg-slate-800"
+                  >
+                    {copiedField === 'url' ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedField === 'url' ? 'Copiat' : 'Copiar'}</span>
+                  </button>
+                </div>
+              </div>
+              {hcTokenInfo.token && (
+                <div>
+                  <p className="mb-1 text-[11px] text-slate-400">Token personal (header Bearer o X-Health-Token)</p>
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 truncate rounded-lg bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-200">
+                      {hcTokenInfo.token}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyValue('token', hcTokenInfo.token ?? '')}
+                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-700 px-2.5 text-[11px] text-slate-200 hover:bg-slate-800"
+                    >
+                      {copiedField === 'token' ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                      <span>{copiedField === 'token' ? 'Copiat' : 'Copiar'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={hcBusy}
+              onClick={() => void handleRegenerateHCToken()}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-teal-500/20 px-4 text-xs font-semibold text-teal-200 hover:bg-teal-500/30 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${hcBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <span>{hcTokenInfo?.configured ? 'Regenerar token' : 'Generar token webhook'}</span>
+            </button>
+
+            <input
+              ref={hcFileInputRef}
+              type="file"
+              accept=".json,.csv,.zip"
+              className="hidden"
+              onChange={(e) => void handleImportHCFile(e)}
+            />
+            <button
+              type="button"
+              disabled={hcBusy}
+              onClick={() => hcFileInputRef.current?.click()}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+            >
+              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Importar (.json / .csv / .zip)</span>
+            </button>
+
+            {hcTokenInfo?.configured && (
+              <button
+                type="button"
+                disabled={hcBusy}
+                onClick={() => void handleRevokeHCToken()}
+                className="min-h-[40px] px-2 text-xs font-medium text-rose-400 hover:text-rose-300"
+              >
+                Revocar token
+              </button>
+            )}
+          </div>
+
+          <div>
+            <button
+              type="button"
+              onClick={() => setShowHCGuide((v) => !v)}
+              className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200"
+            >
+              {showHCGuide ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              <span>Com connectar Android Health Connect amb aquest webhook?</span>
+            </button>
+            {showHCGuide && (
+              <div className="mt-2 space-y-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-[11px] text-slate-300">
+                <p>
+                  Pots enviar dades automàticament des d&apos;Android amb apps pont com <strong>Health Connect Webhook</strong>,{' '}
+                  <strong>HC Gateway</strong> o <strong>Tasker / HTTP Shortcuts</strong> fent un <code>POST</code> amb la capçalera{' '}
+                  <code>Authorization: Bearer &lt;TOKEN&gt;</code>.
+                </p>
+                <pre className="overflow-x-auto rounded-lg bg-slate-950 p-2 text-[10px] text-slate-300">
+{`curl -X POST "${hcTokenInfo?.webhook_url || 'https://recomp.ericzapater.cat/api/sync/health-ingest'}" \\
+  -H "Authorization: Bearer ${hcTokenInfo?.token || 'hc_...'}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"date":"2026-12-17","steps":8900,"active_kcal":380,"sleep_minutes":450,"resting_hr":54}'`}
+                </pre>
+              </div>
+            )}
+          </div>
+        </div>
       </form>
 
       {/* Canviar contrasenya */}

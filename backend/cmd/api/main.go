@@ -85,6 +85,7 @@ func main() {
 	garminClient := workouts.NewGarminClient(cfg.GarminWorkerURL, cfg.GarminWorkerSecret)
 	workoutsService := workouts.NewService(workoutsRepo, cipher, hevyClient, garminClient)
 	workoutsHandler := workouts.NewHandler(workoutsService)
+	workoutsHandler.SetAppBaseURL(cfg.AppBaseURL)
 
 	chatRepo := chat.NewRepository(conn)
 	chatToolExec := chat.NewToolExecutor(conn, settingsRepo, dashboardService, nutritionService, workoutsService, bodyRepo)
@@ -136,12 +137,14 @@ func main() {
 	{
 		api.GET("/health", healthHandler)
 
-		// Rutes públiques d'autenticació i bootstrap inicial
+		// Rutes públiques d'autenticació, callback OAuth i webhook d'ingesta
 		api.GET("/auth/setup-status", authHandler.SetupStatus)
 		api.POST("/auth/setup", authHandler.Setup)
 		api.POST("/auth/login", authHandler.Login)
 		api.POST("/auth/refresh", authHandler.Refresh)
 		api.POST("/auth/logout", authHandler.Logout)
+		api.GET("/integrations/coros/callback", workoutsHandler.CorosOAuthCallback)
+		api.POST("/sync/health-ingest", workoutsHandler.IngestHealthConnect)
 
 		// Rutes autenticades
 		protected := api.Group("")
@@ -198,6 +201,13 @@ func main() {
 			protected.POST("/sync/hevy", workoutsHandler.SyncHevy)
 			protected.POST("/sync/garmin", workoutsHandler.SyncGarmin)
 			protected.POST("/sync/garmin/mfa", workoutsHandler.SubmitGarminMFA)
+			protected.POST("/integrations/coros/connect", workoutsHandler.StartCorosOAuth)
+			protected.DELETE("/integrations/coros", workoutsHandler.DisconnectCoros)
+			protected.POST("/sync/coros", workoutsHandler.SyncCoros)
+			protected.GET("/integrations/health-connect/token", workoutsHandler.GetHealthConnectToken)
+			protected.POST("/integrations/health-connect/token", workoutsHandler.RegenerateHealthConnectToken)
+			protected.DELETE("/integrations/health-connect/token", workoutsHandler.RevokeHealthConnectToken)
+			protected.POST("/sync/health-connect/import", workoutsHandler.ImportHealthConnectFile)
 			protected.GET("/workouts", workoutsHandler.ListWorkouts)
 			protected.GET("/workouts/:id", workoutsHandler.GetWorkout)
 			protected.GET("/daily-activity", workoutsHandler.ListDailyActivity)

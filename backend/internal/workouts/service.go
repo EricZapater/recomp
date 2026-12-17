@@ -21,12 +21,13 @@ type UpsertPlanDayInput struct {
 	IsActive        *bool                 `json:"is_active"`
 }
 
-// Service coordinates Hevy/Garmin syncing, workout fusion, and workout plan management.
+// Service coordinates Hevy/Garmin/COROS/Health Connect syncing, workout fusion, and workout plan management.
 type Service struct {
 	repo         *Repository
 	cipher       *crypto.Cipher
 	hevyClient   *HevyClient
 	garminClient *GarminClient
+	corosClient  *CorosMCPClient
 }
 
 // NewService creates a workouts Service.
@@ -36,6 +37,14 @@ func NewService(repo *Repository, cipher *crypto.Cipher, hevy *HevyClient, garmi
 		cipher:       cipher,
 		hevyClient:   hevy,
 		garminClient: garmin,
+		corosClient:  NewCorosMCPClient(""),
+	}
+}
+
+// SetCorosClient overrides the COROS MCP client (used for custom endpoints or tests).
+func (s *Service) SetCorosClient(c *CorosMCPClient) {
+	if c != nil {
+		s.corosClient = c
 	}
 }
 
@@ -202,7 +211,7 @@ func (s *Service) ListWorkouts(ctx context.Context, userID string, days int, sou
 	if days <= 0 || days > 365 {
 		days = 30
 	}
-	if source != "" && source != "all" && source != "hevy" && source != "garmin" && source != "merged" {
+	if source != "" && source != "all" && source != "hevy" && source != "garmin" && source != "coros" && source != "health_connect" && source != "merged" {
 		return nil, fmt.Errorf("filtre de font no vàlid")
 	}
 	since := time.Now().AddDate(0, 0, -days)
@@ -272,7 +281,7 @@ func (s *Service) DeleteWorkoutPlanDay(ctx context.Context, userID, day string) 
 	return s.repo.DeleteWorkoutPlanDay(ctx, userID, dayNorm)
 }
 
-// SyncConfiguredIntegrations syncs whichever of Hevy and Garmin are configured for userID and returns status notes.
+// SyncConfiguredIntegrations syncs whichever of Hevy, Garmin, and COROS are configured for userID and returns status notes.
 func (s *Service) SyncConfiguredIntegrations(ctx context.Context, userID string, days int) []string {
 	if days <= 0 {
 		days = 3
@@ -304,6 +313,20 @@ func (s *Service) SyncConfiguredIntegrations(ctx context.Context, userID string,
 		} else {
 			notes = append(notes, fmt.Sprintf("Garmin sincronitzat (%d dies, %d activitats)", res.DailySynced, res.WorkoutsSynced))
 		}
+	}
+
+	if secrets.CorosAccessTokenEnc != "" {
+		res, syncErr := s.SyncCorosForUser(ctx, userID, days)
+		if syncErr != nil {
+			log.Printf("SyncConfiguredIntegrations COROS error per usuari %s: %v", userID, syncErr)
+			notes = append(notes, "COROS: error en la sincronització prèvia")
+		} else {
+			notes = append(notes, fmt.Sprintf("COROS sincronitzat (%d dies, %d activitats)", res.DailySynced, res.WorkoutsSynced))
+		}
+	}
+
+	if secrets.HealthIngestTokenHash != "" && secrets.HealthIngestLastSyncAt != nil {
+		notes = append(notes, fmt.Sprintf("Health Connect actiu (últim webhook: %s)", secrets.HealthIngestLastSyncAt.Format("02/01 15:04")))
 	}
 
 	return notes

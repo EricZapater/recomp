@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { RefreshCw, ShieldAlert } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { RefreshCw, ShieldAlert, Upload } from 'lucide-react';
 import { fetchIntegrations, fetchSettings, importDefaults } from '../api/settings';
 import {
   deleteWorkoutPlanDay,
+  importHealthConnectFile,
   listDailyActivity,
   listWorkoutPlan,
   listWorkouts,
   submitGarminMFA,
+  syncCoros,
   syncGarmin,
   syncHevy,
   upsertWorkoutPlanDay,
@@ -45,6 +47,9 @@ export function WorkoutsPage() {
 
   const [syncingHevy, setSyncingHevy] = useState(false);
   const [syncingGarmin, setSyncingGarmin] = useState(false);
+  const [syncingCoros, setSyncingCoros] = useState(false);
+  const [importingHC, setImportingHC] = useState(false);
+  const hcFileInputRef = useRef<HTMLInputElement | null>(null);
   const [mfaRequired, setMfaRequired] = useState(false);
   const [mfaCode, setMfaCode] = useState('');
   const [submittingMfa, setSubmittingMfa] = useState(false);
@@ -145,6 +150,45 @@ export function WorkoutsPage() {
     }
   };
 
+  const handleSyncCoros = async () => {
+    setSyncingCoros(true);
+    setFeedback(null);
+    try {
+      const res = await syncCoros(7);
+      await loadAll(sourceFilter);
+      const warnNote = res.warnings && res.warnings.length > 0 ? ` (${res.warnings.join('; ')})` : '';
+      setFeedback({
+        type: 'ok',
+        text: `COROS sincronitzat: ${res.daily_synced} dies i ${res.workouts_synced} sessions (${res.merged} fusionades)${warnNote}.`,
+      });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error sincronitzant COROS' });
+      setIntegrations(await fetchIntegrations().catch(() => integrations));
+    } finally {
+      setSyncingCoros(false);
+    }
+  };
+
+  const handleImportHCFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImportingHC(true);
+    setFeedback(null);
+    try {
+      const res = await importHealthConnectFile(file);
+      await loadAll(sourceFilter);
+      setFeedback({
+        type: 'ok',
+        text: `Health Connect importat: ${res.daily_synced} dies i ${res.workouts_synced} sessions (${res.merged} fusionades).`,
+      });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error important arxiu de Health Connect' });
+    } finally {
+      setImportingHC(false);
+    }
+  };
+
   const handleUpsertDay = async (day: DayOfWeek, payload: UpsertPlanDayPayload) => {
     await upsertWorkoutPlanDay(day, payload);
     setPlan(await listWorkoutPlan());
@@ -211,6 +255,59 @@ export function WorkoutsPage() {
           >
             <RefreshCw className={`h-3.5 w-3.5 ${syncingGarmin ? 'animate-spin' : ''}`} aria-hidden="true" />
             <span>Sync</span>
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-3.5">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-white">COROS MCP</p>
+            <p className="truncate text-[11px] text-slate-400">
+              {integrations?.coros_configured
+                ? `Última sync: ${formatSyncTime(integrations.coros_last_sync_at)}`
+                : 'No connectat a Ajustos'}
+            </p>
+            {integrations?.coros_last_error && (
+              <p className="truncate text-[11px] text-rose-400">{integrations.coros_last_error}</p>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={!integrations?.coros_configured || syncingCoros}
+            onClick={() => void handleSyncCoros()}
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-violet-500/20 px-3 text-xs font-semibold text-violet-300 hover:bg-violet-500/30 disabled:opacity-40"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${syncingCoros ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <span>Sync</span>
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-3.5">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-white">Health Connect</p>
+            <p className="truncate text-[11px] text-slate-400">
+              {integrations?.health_connect_configured
+                ? `Últim webhook: ${formatSyncTime(integrations.health_connect_last_sync_at)}`
+                : 'Pots importar .json / .csv / .zip'}
+            </p>
+            {integrations?.health_connect_last_error && (
+              <p className="truncate text-[11px] text-rose-400">{integrations.health_connect_last_error}</p>
+            )}
+          </div>
+          <input
+            ref={hcFileInputRef}
+            type="file"
+            accept=".json,.csv,.zip"
+            className="hidden"
+            onChange={(e) => void handleImportHCFile(e)}
+          />
+          <button
+            type="button"
+            disabled={importingHC}
+            onClick={() => hcFileInputRef.current?.click()}
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-teal-500/20 px-3 text-xs font-semibold text-teal-300 hover:bg-teal-500/30 disabled:opacity-40"
+          >
+            <Upload className={`h-3.5 w-3.5 ${importingHC ? 'animate-pulse' : ''}`} aria-hidden="true" />
+            <span>{importingHC ? 'Important...' : 'Importar'}</span>
           </button>
         </div>
       </section>
