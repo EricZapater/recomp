@@ -7,6 +7,8 @@ import (
 	"errors"
 	"math"
 	"time"
+
+	"recomp/backend/internal/workouts"
 )
 
 // DailyActivitySummary holds Garmin daily activity metrics for one date.
@@ -28,7 +30,7 @@ type PlannedWorkoutSummary struct {
 	Exercises       json.RawMessage `json:"exercises"`
 }
 
-// WeeklyAdherence summarizes weekly nutrition, steps, strength, and weigh-in progress.
+// WeeklyAdherence summarizes weekly nutrition, steps, strength, cardio, and weigh-in progress.
 type WeeklyAdherence struct {
 	WeekStart             string   `json:"week_start"`
 	WeekEnd               string   `json:"week_end"`
@@ -39,6 +41,8 @@ type WeeklyAdherence struct {
 	DaysOnProteinTarget   int      `json:"days_on_protein_target"`
 	StrengthSessionsDone  int      `json:"strength_sessions_done"`
 	StrengthSessionsGoal  int      `json:"strength_sessions_goal"`
+	CardioSessionsDone    int      `json:"cardio_sessions_done"`
+	CardioSessionsGoal    int      `json:"cardio_sessions_goal"`
 	AvgSteps              int      `json:"avg_steps"`
 	WeighInsCount         int      `json:"weigh_ins_count"`
 	AvgWeightKG           *float64 `json:"avg_weight_kg"`
@@ -117,12 +121,13 @@ func (r *Repository) GetWeeklyAdherence(
 	tz string,
 	weekStartStr, weekEndStr string,
 	weekStart, weekEnd time.Time,
-	kcalTarget, proteinTarget, strengthGoal int,
+	kcalTarget, proteinTarget, strengthGoal, cardioGoal int,
 ) (WeeklyAdherence, error) {
 	w := WeeklyAdherence{
 		WeekStart:            weekStartStr,
 		WeekEnd:              weekEndStr,
 		StrengthSessionsGoal: strengthGoal,
+		CardioSessionsGoal:   cardioGoal,
 	}
 
 	// 1. Meal adherence aggregated per local date
@@ -171,15 +176,16 @@ func (r *Repository) GetWeeklyAdherence(
 		w.AvgProteinG = math.Round((totalProtein/float64(w.DaysLoggedMeals))*10) / 10
 	}
 
-	// 2. Strength sessions in the week
+	// 2. Strength & cardio sessions in the week
 	if err := r.db.QueryRowContext(ctx, `
-		SELECT COUNT(*)::int
+		SELECT
+			COALESCE(SUM(CASE WHEN `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int,
+			COALESCE(SUM(CASE WHEN NOT `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int
 		FROM workouts
 		WHERE user_id = $1
-		  AND started_at >= $2 AND started_at < $3
-		  AND (source IN ('hevy', 'merged') OR activity_type = 'strength')`,
+		  AND started_at >= $2 AND started_at < $3`,
 		userID, weekStart, weekEnd,
-	).Scan(&w.StrengthSessionsDone); err != nil {
+	).Scan(&w.StrengthSessionsDone, &w.CardioSessionsDone); err != nil {
 		return w, err
 	}
 

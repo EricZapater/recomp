@@ -2,6 +2,7 @@ package workouts
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"math"
@@ -211,11 +212,93 @@ func (s *Service) ListWorkouts(ctx context.Context, userID string, days int, sou
 	if days <= 0 || days > 365 {
 		days = 30
 	}
-	if source != "" && source != "all" && source != "hevy" && source != "garmin" && source != "coros" && source != "health_connect" && source != "merged" {
+	if source != "" && source != "all" && source != "hevy" && source != "garmin" && source != "coros" && source != "health_connect" && source != "manual" && source != "merged" {
 		return nil, fmt.Errorf("filtre de font no vàlid")
 	}
 	since := time.Now().AddDate(0, 0, -days)
 	return s.repo.ListWorkouts(ctx, userID, since, source)
+}
+
+func normalizeManualActivityType(raw string) (actType, defaultTitle string) {
+	norm := strings.ToLower(strings.TrimSpace(raw))
+	switch norm {
+	case "running", "run":
+		return "running", "Cursa"
+	case "trail_running", "trail":
+		return "trail_running", "Trail running"
+	case "cycling", "bike", "biking":
+		return "cycling", "Ciclisme"
+	case "swimming", "swim", "pool":
+		return "swimming", "Piscina / Natació"
+	case "hiking", "hike":
+		return "hiking", "Senderisme"
+	case "walking", "walk":
+		return "walking", "Caminada"
+	case "rowing", "row":
+		return "rowing", "Rem"
+	case "elliptical":
+		return "elliptical", "El·líptica"
+	case "indoor_cardio", "cardio":
+		return "cardio", "Cardio"
+	case "strength", "strength_training":
+		return "strength_training", "Entrenament de força"
+	default:
+		return "cardio", "Activitat física"
+	}
+}
+
+func (s *Service) CreateManualWorkout(ctx context.Context, userID string, in CreateManualWorkoutInput) (*Workout, error) {
+	if in.DurationMinutes <= 0 || in.DurationMinutes > 720 {
+		return nil, fmt.Errorf("la durada ha d'estar entre 1 i 720 minuts")
+	}
+	if in.DistanceKM != nil && *in.DistanceKM < 0 {
+		return nil, fmt.Errorf("la distància no pot ser negativa")
+	}
+	if in.AvgHR != nil && (*in.AvgHR < 30 || *in.AvgHR > 240) {
+		return nil, fmt.Errorf("la freqüència cardíaca mitjana no és vàlida")
+	}
+	if in.CaloriesBurned != nil && *in.CaloriesBurned < 0 {
+		return nil, fmt.Errorf("les calories no poden ser negatives")
+	}
+
+	startedAt := time.Now()
+	if strings.TrimSpace(in.StartedAt) != "" {
+		parsed, ok := parseFlexibleTimestamp(in.StartedAt, time.Local)
+		if !ok {
+			return nil, fmt.Errorf("format de data/hora no vàlid")
+		}
+		startedAt = parsed
+	}
+	endedAt := startedAt.Add(time.Duration(in.DurationMinutes) * time.Minute)
+
+	actType, defTitle := normalizeManualActivityType(in.ActivityType)
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		title = defTitle
+	}
+
+	extID, err := randomBase64URL(12)
+	if err != nil {
+		extID = fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+
+	payloadMap := map[string]any{"manual": true}
+	if in.DistanceKM != nil && *in.DistanceKM > 0 {
+		payloadMap["distance_km"] = math.Round(*in.DistanceKM*100) / 100
+	}
+	if notes := strings.TrimSpace(in.Notes); notes != "" {
+		payloadMap["notes"] = notes
+	}
+	rawJSON, _ := json.Marshal(payloadMap)
+
+	return s.repo.CreateManualWorkout(
+		ctx, userID, extID, actType, title,
+		startedAt, &endedAt, in.DurationMinutes, in.AvgHR, in.CaloriesBurned, rawJSON,
+	)
+}
+
+func (s *Service) DeleteManualWorkout(ctx context.Context, userID string, id int64) error {
+	return s.repo.DeleteManualWorkout(ctx, userID, id)
 }
 
 func (s *Service) GetWorkout(ctx context.Context, userID string, id int64) (*Workout, error) {

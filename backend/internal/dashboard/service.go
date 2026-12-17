@@ -18,6 +18,7 @@ type DashboardTargets struct {
 	FatG             int `json:"fat_g"`
 	Steps            int `json:"steps"`
 	StrengthSessions int `json:"strength_sessions"`
+	CardioSessions   int `json:"cardio_sessions"`
 }
 
 // DailyProgress aggregates consumed, remaining, and activity for one day.
@@ -117,6 +118,7 @@ func (s *Service) GetDashboard(ctx context.Context, userID, dateStr string) (*Da
 		userCfg.KcalTarget,
 		userCfg.ProteinGTarget,
 		userCfg.StrengthSessionsTarget,
+		userCfg.CardioSessionsTarget,
 	)
 	if err != nil {
 		return nil, err
@@ -137,6 +139,7 @@ func (s *Service) GetDashboard(ctx context.Context, userID, dateStr string) (*Da
 			FatG:             userCfg.FatGTarget,
 			Steps:            userCfg.StepsTarget,
 			StrengthSessions: userCfg.StrengthSessionsTarget,
+			CardioSessions:   userCfg.CardioSessionsTarget,
 		},
 		Daily: DailyProgress{
 			Consumed:  consumed,

@@ -143,3 +143,34 @@ func TestArchetypeBottleneckAndWeeklyMissionSelection(t *testing.T) {
 		t.Fatalf("expected hybrid_athlete with HybridBonus=true, got %+v", hArch)
 	}
 }
+
+func TestStepsOnlyAndCardioModesInGamification(t *testing.T) {
+	// Steps-only mode (strength=0, cardio=0): no strength mission, STR excluded from bottleneck & hybrid balance
+	stepsOnly := Profile{STR: 20, END: 72, VIT: 75, REC: 71, INT: 78}
+	if !IsHybridBalancedForTargets(stepsOnly, 0) {
+		t.Fatalf("expected 4-stat hybrid balance when strengthGoal=0")
+	}
+	bn := ComputeBottleneckForTargets(stepsOnly, 0, 0)
+	if bn.Stat == "str" {
+		t.Fatalf("did not expect STR as bottleneck when strengthGoal=0, got %+v", bn)
+	}
+	missions := SelectWeeklyMissionsForTargets(stepsOnly, 0, 0)
+	for _, m := range missions {
+		if m.Code == "weekly_strength" {
+			t.Fatalf("did not expect weekly_strength mission when strengthGoal=0")
+		}
+	}
+
+	// Cardio target > 0 selects weekly_cardio for END when END is low
+	cardioProf := Profile{STR: 70, END: 35, VIT: 65, REC: 60, INT: 80}
+	cMissions := SelectWeeklyMissionsForTargets(cardioProf, 0, 3)
+	foundCardio := false
+	for _, m := range cMissions {
+		if m.Code == "weekly_cardio" && m.TargetValue == 3 {
+			foundCardio = true
+		}
+	}
+	if !foundCardio {
+		t.Fatalf("expected weekly_cardio mission with target 3, got %+v", cMissions)
+	}
+}

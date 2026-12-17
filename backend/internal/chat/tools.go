@@ -51,10 +51,22 @@ func BuildUserContext(cfg *settings.UserSettings) string {
 		"- Objectius nutricionals diaris: %d kcal | Proteïna: %d g | Hidrats: %d g | Greixos: %d g",
 		cfg.KcalTarget, cfg.ProteinGTarget, cfg.CarbsGTarget, cfg.FatGTarget,
 	))
-	lines = append(lines, fmt.Sprintf(
-		"- Objectius d'activitat: %d sessions de força/setmana | mínim %d passos/dia | Zona horària: %s",
-		cfg.StrengthSessionsTarget, cfg.StepsTarget, cfg.Timezone,
-	))
+	var activityParts []string
+	if cfg.StrengthSessionsTarget > 0 {
+		activityParts = append(activityParts, fmt.Sprintf("%d sessions de força/setmana", cfg.StrengthSessionsTarget))
+	}
+	if cfg.CardioSessionsTarget > 0 {
+		activityParts = append(activityParts, fmt.Sprintf("%d sessions de cardio/setmana", cfg.CardioSessionsTarget))
+	}
+	if len(activityParts) == 0 {
+		lines = append(lines, fmt.Sprintf(
+			"- Objectius d'activitat: només passos diaris (mínim %d passos/dia, sense objectiu de força ni cardio) | Zona horària: %s",
+			cfg.StepsTarget, cfg.Timezone,
+		))
+	} else {
+		activityParts = append(activityParts, fmt.Sprintf("mínim %d passos/dia", cfg.StepsTarget), fmt.Sprintf("Zona horària: %s", cfg.Timezone))
+		lines = append(lines, "- Objectius d'activitat: "+strings.Join(activityParts, " | "))
+	}
 	if len(cfg.Milestones) > 0 {
 		b, _ := json.Marshal(cfg.Milestones)
 		lines = append(lines, "- Fites: "+string(b))
@@ -215,6 +227,7 @@ func (e *ToolExecutor) getWeeklyProgress(ctx context.Context, userID string, wee
 		DaysMealsLogged  int      `json:"days_meals_logged"`
 		AvgSteps         int      `json:"avg_steps"`
 		StrengthSessions int      `json:"strength_sessions"`
+		CardioSessions   int      `json:"cardio_sessions"`
 	}
 
 	weekMap := map[string]*weekRow{}
@@ -312,13 +325,13 @@ func (e *ToolExecutor) getWeeklyProgress(ctx context.Context, userID string, wee
 		}
 	}
 
-	// Strength workouts per week
+	// Strength & cardio workouts per week
 	wRows, err := e.db.QueryContext(ctx, `
 		SELECT TO_CHAR(DATE_TRUNC('week', (started_at AT TIME ZONE $2)::date::timestamp), 'YYYY-MM-DD') AS ws,
-		       COUNT(*)::int
+		       COALESCE(SUM(CASE WHEN `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int,
+		       COALESCE(SUM(CASE WHEN NOT `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int
 		FROM workouts
 		WHERE user_id = $1 AND started_at >= $3
-		  AND (source IN ('hevy', 'merged') OR activity_type = 'strength')
 		GROUP BY DATE_TRUNC('week', (started_at AT TIME ZONE $2)::date::timestamp)`,
 		userID, cfg.Timezone, startLimit,
 	)
@@ -326,9 +339,11 @@ func (e *ToolExecutor) getWeeklyProgress(ctx context.Context, userID string, wee
 		defer wRows.Close()
 		for wRows.Next() {
 			var ws string
-			var cnt int
-			if wRows.Scan(&ws, &cnt) == nil {
-				getOrCreate(ws).StrengthSessions = cnt
+			var strCnt, cardioCnt int
+			if wRows.Scan(&ws, &strCnt, &cardioCnt) == nil {
+				row := getOrCreate(ws)
+				row.StrengthSessions = strCnt
+				row.CardioSessions = cardioCnt
 			}
 		}
 	}

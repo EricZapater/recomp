@@ -76,6 +76,7 @@ export function SettingsPage() {
   const [fatTarget, setFatTarget] = useState('70');
   const [stepsTarget, setStepsTarget] = useState('7500');
   const [strengthTarget, setStrengthTarget] = useState('4');
+  const [cardioTarget, setCardioTarget] = useState('0');
   const [timezone, setTimezone] = useState('Europe/Madrid');
   const [remindersEnabled, setRemindersEnabled] = useState(true);
   const [pausedUntil, setPausedUntil] = useState('');
@@ -143,6 +144,7 @@ export function SettingsPage() {
     setFatTarget(String(s.fat_g_target));
     setStepsTarget(String(s.steps_target));
     setStrengthTarget(String(s.strength_sessions_target));
+    setCardioTarget(String(s.cardio_sessions_target ?? 0));
     setTimezone(s.timezone || 'Europe/Madrid');
     setRemindersEnabled(s.reminders_enabled);
     setPausedUntil(s.reminders_paused_until ?? '');
@@ -243,6 +245,7 @@ export function SettingsPage() {
         fat_g_target: Number(fatTarget),
         steps_target: Number(stepsTarget),
         strength_sessions_target: Number(strengthTarget),
+        cardio_sessions_target: Number(cardioTarget),
         timezone: timezone.trim() || 'Europe/Madrid',
         reminders_enabled: remindersEnabled,
         reminders_paused_until: pausedUntil.trim() || null,
@@ -717,17 +720,35 @@ export function SettingsPage() {
             />
           </div>
           <div>
-            <label htmlFor="set-strength" className="mb-1 block text-xs text-slate-400">Sessions / setmana</label>
+            <label htmlFor="set-strength" className="mb-1 block text-xs text-slate-400">Força / setmana (0 = cap)</label>
             <input
               id="set-strength"
               type="number"
+              min={0}
+              max={14}
               required
               value={strengthTarget}
               onChange={(e) => setStrengthTarget(e.target.value)}
               className="min-h-[42px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white"
             />
           </div>
+          <div>
+            <label htmlFor="set-cardio" className="mb-1 block text-xs text-slate-400">Cardio / setmana (0 = cap)</label>
+            <input
+              id="set-cardio"
+              type="number"
+              min={0}
+              max={14}
+              required
+              value={cardioTarget}
+              onChange={(e) => setCardioTarget(e.target.value)}
+              className="min-h-[42px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white"
+            />
+          </div>
         </div>
+        <p className="text-[11px] text-slate-400">
+          Pots deixar força i cardio a <strong>0</strong> si només vols fer objectiu diari de passos, o combinar-los segons el teu perfil.
+        </p>
 
         <div className="grid gap-3 border-t border-slate-800 pt-3 sm:grid-cols-2">
           <label className="flex min-h-[42px] cursor-pointer items-center gap-2.5 text-sm text-slate-200">

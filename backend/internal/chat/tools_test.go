@@ -31,11 +31,26 @@ func TestBuildUserContextAndCoachToolsSchema(t *testing.T) {
 		FatGTarget:             70,
 		StepsTarget:            7500,
 		StrengthSessionsTarget: 4,
+		CardioSessionsTarget:   2,
 		Timezone:               "Europe/Madrid",
 	})
 
-	if !strings.Contains(ctxStr, "Home, 45 anys, 182 cm") || !strings.Contains(ctxStr, "2100 kcal") {
+	if !strings.Contains(ctxStr, "Home, 45 anys, 182 cm") || !strings.Contains(ctxStr, "2100 kcal") || !strings.Contains(ctxStr, "2 sessions de cardio/setmana") {
 		t.Fatalf("unexpected user context string: %s", ctxStr)
+	}
+
+	stepsOnlyStr := BuildUserContext(&settings.UserSettings{
+		KcalTarget:             1900,
+		ProteinGTarget:         150,
+		CarbsGTarget:           160,
+		FatGTarget:             65,
+		StepsTarget:            9000,
+		StrengthSessionsTarget: 0,
+		CardioSessionsTarget:   0,
+		Timezone:               "Europe/Madrid",
+	})
+	if !strings.Contains(stepsOnlyStr, "només passos diaris") {
+		t.Fatalf("expected steps-only summary in user context, got: %s", stepsOnlyStr)
 	}
 
 	if got := ToolDisplayLabel("get_workout_plan"); got == "" {

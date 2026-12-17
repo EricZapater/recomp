@@ -312,12 +312,38 @@ export function DashboardPage() {
             </div>
 
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-              <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-                <p className="text-[11px] text-slate-400">Força</p>
-                <p className="mt-0.5 text-base font-semibold tabular-nums text-white">
-                  {data.weekly.strength_sessions_done} / {data.weekly.strength_sessions_goal}
-                </p>
-              </div>
+              {(data.weekly.strength_sessions_goal > 0 || data.weekly.strength_sessions_done > 0) && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                  <p className="text-[11px] text-slate-400">Força</p>
+                  <p className="mt-0.5 text-base font-semibold tabular-nums text-white">
+                    {data.weekly.strength_sessions_goal > 0
+                      ? `${data.weekly.strength_sessions_done} / ${data.weekly.strength_sessions_goal}`
+                      : `${data.weekly.strength_sessions_done} sess.`}
+                  </p>
+                </div>
+              )}
+              {(data.weekly.cardio_sessions_goal > 0 || data.weekly.cardio_sessions_done > 0) && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                  <p className="text-[11px] text-slate-400">Cardio</p>
+                  <p className="mt-0.5 text-base font-semibold tabular-nums text-sky-300">
+                    {data.weekly.cardio_sessions_goal > 0
+                      ? `${data.weekly.cardio_sessions_done} / ${data.weekly.cardio_sessions_goal}`
+                      : `${data.weekly.cardio_sessions_done} sess.`}
+                  </p>
+                </div>
+              )}
+              {data.weekly.strength_sessions_goal === 0 &&
+                data.weekly.strength_sessions_done === 0 &&
+                data.weekly.cardio_sessions_goal === 0 &&
+                data.weekly.cardio_sessions_done === 0 && (
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                    <p className="text-[11px] text-slate-400">Mitjana passos</p>
+                    <p className="mt-0.5 text-base font-semibold tabular-nums text-teal-300">
+                      {data.weekly.avg_steps > 0 ? data.weekly.avg_steps.toLocaleString('ca-ES') : '—'}
+                    </p>
+                    <p className="text-[10px] text-slate-500">Objectiu {data.targets.steps.toLocaleString('ca-ES')}/d</p>
+                  </div>
+                )}
               <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
                 <p className="text-[11px] text-slate-400">Mitjana kcal</p>
                 <p className="mt-0.5 text-base font-semibold tabular-nums text-white">
@@ -350,7 +376,7 @@ export function DashboardPage() {
                 <p className="text-[10px] text-slate-500">
                   {data.weekly.avg_weight_kg != null
                     ? `${data.weekly.weigh_ins_count} pesatges`
-                    : 'Sync Garmin Fase 3'}
+                    : 'Mitjana setmanal'}
                 </p>
               </div>
             </div>

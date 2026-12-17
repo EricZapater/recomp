@@ -144,6 +144,7 @@ type TargetsInput struct {
 	ProteinGTarget         int
 	StepsTarget            int
 	StrengthSessionsTarget int
+	CardioSessionsTarget   int
 }
 
 // DayData aggregates all real user activity for a single local calendar day.
@@ -238,6 +239,8 @@ type AchievementStats struct {
 	TotalMealsLogged   int
 	StrengthThisWeek   int
 	StrengthGoal       int
+	CardioThisWeek     int
+	CardioGoal         int
 	MaxStepsInADay     int
 	ProteinTargetDays  int
 	GoodSleepStreak    int
@@ -248,6 +251,7 @@ type AchievementStats struct {
 // WeeklyProgressCounts holds current-week metrics for updating weekly missions.
 type WeeklyProgressCounts struct {
 	StrengthSessions int
+	CardioSessions   int
 	ProteinDays      int
 	KcalDays         int
 	StepsDays        int

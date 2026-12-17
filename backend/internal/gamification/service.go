@@ -88,6 +88,7 @@ func (s *Service) settleDay(
 		ProteinGTarget:         cfg.ProteinGTarget,
 		StepsTarget:            cfg.StepsTarget,
 		StrengthSessionsTarget: cfg.StrengthSessionsTarget,
+		CardioSessionsTarget:   cfg.CardioSessionsTarget,
 	}
 
 	trackedSomething := dayData.MealsCount > 0 || dayData.StrengthWorkouts > 0 || dayData.CardioWorkouts > 0 || dayData.HasWeighIn
@@ -126,7 +127,7 @@ func (s *Service) settleDay(
 		}
 	}
 
-	events := EvaluateDay(dayData, targets, IsHybridBalanced(*p))
+	events := EvaluateDay(dayData, targets, IsHybridBalancedForTargets(*p, cfg.StrengthSessionsTarget))
 	for _, ev := range events {
 		eventKey := fmt.Sprintf("day:%s:%s", dateStr, ev.KeySuffix)
 		inserted, _, insErr := s.repo.InsertLedgerEvent(ctx, userID, dateStr, eventKey, ev)
@@ -162,7 +163,7 @@ func (s *Service) ensureAndEvaluateWeeklyMissions(
 		return nil, nil, err
 	}
 	if len(existing) == 0 {
-		templates := SelectWeeklyMissions(*p, cfg.StrengthSessionsTarget)
+		templates := SelectWeeklyMissionsForTargets(*p, cfg.StrengthSessionsTarget, cfg.CardioSessionsTarget)
 		for _, tpl := range templates {
 			if err := s.repo.InsertWeeklyMission(ctx, userID, weekStartStr, tpl); err != nil {
 				return nil, nil, err
@@ -190,6 +191,8 @@ func (s *Service) ensureAndEvaluateWeeklyMissions(
 		switch m.Code {
 		case "weekly_strength":
 			cur = counts.StrengthSessions
+		case "weekly_cardio":
+			cur = counts.CardioSessions
 		case "weekly_protein":
 			cur = counts.ProteinDays
 		case "weekly_steps":
@@ -262,7 +265,7 @@ func (s *Service) evaluateAchievements(
 	}
 
 	stats, err := s.repo.LoadAchievementStats(
-		ctx, userID, cfg.Timezone, weekStart, weekEnd, cfg.ProteinGTarget, cfg.StrengthSessionsTarget, cfg.InitialWeightKG,
+		ctx, userID, cfg.Timezone, weekStart, weekEnd, cfg.ProteinGTarget, cfg.StrengthSessionsTarget, cfg.CardioSessionsTarget, cfg.InitialWeightKG,
 	)
 	if err != nil {
 		return nil, nil, err
@@ -291,6 +294,8 @@ func (s *Service) evaluateAchievements(
 				met = p.BestTrackingStreak >= 30
 			case "first_strength_week":
 				met = stats.StrengthGoal > 0 && stats.StrengthThisWeek >= stats.StrengthGoal
+			case "first_cardio_week":
+				met = stats.CardioGoal > 0 && stats.CardioThisWeek >= stats.CardioGoal
 			case "steps_10k_day":
 				met = stats.MaxStepsInADay >= 10000
 			case "protein_master_5":
@@ -302,7 +307,7 @@ func (s *Service) evaluateAchievements(
 			case "weight_minus_3":
 				met = stats.WeightLostKG >= 3.0
 			case "hybrid_balance":
-				met = IsHybridBalanced(*p)
+				met = IsHybridBalancedForTargets(*p, cfg.StrengthSessionsTarget)
 			}
 
 			if met {
@@ -455,8 +460,8 @@ func (s *Service) SettleUpToYesterday(ctx context.Context, userID string, localN
 		NewCompletedMissions: newMissions,
 		Profile:              *profile,
 		LevelProgress:        LevelFromTotalXP(profile.TotalXP),
-		Archetype:            ComputeArchetype(*profile),
-		Bottleneck:           ComputeBottleneck(*profile),
+		Archetype:            ComputeArchetypeForTargets(*profile, cfg.StrengthSessionsTarget),
+		Bottleneck:           ComputeBottleneckForTargets(*profile, cfg.StrengthSessionsTarget, cfg.CardioSessionsTarget),
 		ActiveMissions:       missions,
 	}, nil
 }
@@ -488,7 +493,8 @@ func (s *Service) GetOverview(ctx context.Context, userID string) (*OverviewResp
 		ProteinGTarget:         cfg.ProteinGTarget,
 		StepsTarget:            cfg.StepsTarget,
 		StrengthSessionsTarget: cfg.StrengthSessionsTarget,
-	}, IsHybridBalanced(summary.Profile))
+		CardioSessionsTarget:   cfg.CardioSessionsTarget,
+	}, IsHybridBalancedForTargets(summary.Profile, cfg.StrengthSessionsTarget))
 
 	preview := TodayPreview{
 		Date:      todayDate,

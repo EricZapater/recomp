@@ -98,6 +98,18 @@ type HealthConnectTokenResponse struct {
 	WebhookURL string  `json:"webhook_url"`
 }
 
+// CreateManualWorkoutInput defines payload to log a cardio or gym workout manually.
+type CreateManualWorkoutInput struct {
+	ActivityType    string   `json:"activity_type"`
+	Title           string   `json:"title"`
+	StartedAt       string   `json:"started_at"`
+	DurationMinutes int      `json:"duration_minutes"`
+	DistanceKM      *float64 `json:"distance_km"`
+	AvgHR           *int     `json:"avg_hr"`
+	CaloriesBurned  *int     `json:"calories_burned"`
+	Notes           string   `json:"notes"`
+}
+
 // HevySet represents one set in a Hevy exercise payload.
 type HevySet struct {
 	Index    int      `json:"index"`

@@ -830,6 +830,54 @@ func (r *Repository) GetWorkout(ctx context.Context, userID string, id int64) (*
 	return &w, nil
 }
 
+func (r *Repository) CreateManualWorkout(
+	ctx context.Context,
+	userID, extID, activityType, title string,
+	startedAt time.Time,
+	endedAt *time.Time,
+	durationMin int,
+	avgHR, calories *int,
+	rawPayload json.RawMessage,
+) (*Workout, error) {
+	if len(rawPayload) == 0 {
+		rawPayload = json.RawMessage(`{}`)
+	}
+	row := r.db.QueryRowContext(ctx, `
+		INSERT INTO workouts (
+			user_id, source, external_id, activity_type,
+			started_at, ended_at, duration_minutes, title, avg_hr, calories_burned, raw_payload
+		) VALUES (
+			$1, 'manual', $2, $3,
+			$4, $5, $6, $7, $8, $9, $10
+		)
+		RETURNING id, user_id::text, source, external_id, hevy_external_id, garmin_external_id,
+		          coros_external_id, health_connect_external_id, wearable_source, activity_type,
+		          started_at, ended_at, duration_minutes, title, total_volume_kg, avg_hr, calories_burned,
+		          raw_payload, garmin_payload, created_at, updated_at`,
+		userID, "manual:"+extID, activityType, startedAt, endedAt, durationMin, title, avgHR, calories, rawPayload,
+	)
+	w, err := scanWorkout(row)
+	if err != nil {
+		return nil, err
+	}
+	return &w, nil
+}
+
+func (r *Repository) DeleteManualWorkout(ctx context.Context, userID string, id int64) error {
+	res, err := r.db.ExecContext(ctx, `
+		DELETE FROM workouts WHERE user_id = $1 AND id = $2 AND source = 'manual'`,
+		userID, id,
+	)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrWorkoutNotFound
+	}
+	return nil
+}
+
 func (r *Repository) ListDailyActivity(ctx context.Context, userID string, days int) ([]DailyActivity, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT TO_CHAR(activity_date, 'YYYY-MM-DD'), steps, active_kcal, sleep_minutes, resting_hr, synced_at

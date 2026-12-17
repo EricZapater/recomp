@@ -38,6 +38,7 @@ type UserSettings struct {
 	FatGTarget             int                   `json:"fat_g_target"`
 	StepsTarget            int                   `json:"steps_target"`
 	StrengthSessionsTarget int                   `json:"strength_sessions_target"`
+	CardioSessionsTarget   int                   `json:"cardio_sessions_target"`
 	Timezone               string                `json:"timezone"`
 	RemindersEnabled       bool                  `json:"reminders_enabled"`
 	RemindersPausedUntil   *string               `json:"reminders_paused_until"`
@@ -93,7 +94,7 @@ func (r *Repository) GetSettings(ctx context.Context, userID string) (*UserSetti
 	err := r.db.QueryRowContext(ctx, `
 		SELECT user_id::text, sex, age, height_cm, initial_weight_kg, initial_body_fat_pct,
 		       goal_summary, milestones, kcal_target, protein_g_target, carbs_g_target,
-		       fat_g_target, steps_target, strength_sessions_target, timezone,
+		       fat_g_target, steps_target, strength_sessions_target, cardio_sessions_target, timezone,
 		       reminders_enabled, TO_CHAR(reminders_paused_until, 'YYYY-MM-DD'),
 		       reminder_config, ai_mode, leaderboard_opt_in, leaderboard_alias, nutritionist_notes, updated_at
 		FROM user_settings
@@ -102,7 +103,7 @@ func (r *Repository) GetSettings(ctx context.Context, userID string) (*UserSetti
 	).Scan(
 		&s.UserID, &sex, &age, &height, &initWeight, &initFat,
 		&goalSummary, &milestonesRaw, &s.KcalTarget, &s.ProteinGTarget, &s.CarbsGTarget,
-		&s.FatGTarget, &s.StepsTarget, &s.StrengthSessionsTarget, &s.Timezone,
+		&s.FatGTarget, &s.StepsTarget, &s.StrengthSessionsTarget, &s.CardioSessionsTarget, &s.Timezone,
 		&s.RemindersEnabled, &pausedUntil, &reminderConfigRaw, &s.AIMode,
 		&s.LeaderboardOptIn, &lbAlias, &nutriNotes, &s.UpdatedAt,
 	)
@@ -171,15 +172,15 @@ func (r *Repository) UpsertSettings(ctx context.Context, s *UserSettings) (*User
 		INSERT INTO user_settings (
 			user_id, sex, age, height_cm, initial_weight_kg, initial_body_fat_pct,
 			goal_summary, milestones, kcal_target, protein_g_target, carbs_g_target,
-			fat_g_target, steps_target, strength_sessions_target, timezone,
+			fat_g_target, steps_target, strength_sessions_target, cardio_sessions_target, timezone,
 			reminders_enabled, reminders_paused_until, reminder_config, ai_mode,
 			leaderboard_opt_in, leaderboard_alias, nutritionist_notes, updated_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8, $9, $10, $11,
-			$12, $13, $14, $15,
-			$16, NULLIF($17, '')::date, $18, $19,
-			$20, NULLIF(LEFT(TRIM(COALESCE($21, '')), 60), ''), NULLIF(TRIM(COALESCE($22, '')), ''), NOW()
+			$12, $13, $14, $15, $16,
+			$17, NULLIF($18, '')::date, $19, $20,
+			$21, NULLIF(LEFT(TRIM(COALESCE($22, '')), 60), ''), NULLIF(TRIM(COALESCE($23, '')), ''), NOW()
 		)
 		ON CONFLICT (user_id) DO UPDATE SET
 			sex = EXCLUDED.sex,
@@ -195,6 +196,7 @@ func (r *Repository) UpsertSettings(ctx context.Context, s *UserSettings) (*User
 			fat_g_target = EXCLUDED.fat_g_target,
 			steps_target = EXCLUDED.steps_target,
 			strength_sessions_target = EXCLUDED.strength_sessions_target,
+			cardio_sessions_target = EXCLUDED.cardio_sessions_target,
 			timezone = EXCLUDED.timezone,
 			reminders_enabled = EXCLUDED.reminders_enabled,
 			reminders_paused_until = EXCLUDED.reminders_paused_until,
@@ -206,7 +208,7 @@ func (r *Repository) UpsertSettings(ctx context.Context, s *UserSettings) (*User
 			updated_at = NOW()`,
 		s.UserID, s.Sex, s.Age, s.HeightCM, s.InitialWeightKG, s.InitialBodyFatPct,
 		s.GoalSummary, milestonesJSON, s.KcalTarget, s.ProteinGTarget, s.CarbsGTarget,
-		s.FatGTarget, s.StepsTarget, s.StrengthSessionsTarget, s.Timezone,
+		s.FatGTarget, s.StepsTarget, s.StrengthSessionsTarget, s.CardioSessionsTarget, s.Timezone,
 		s.RemindersEnabled, nullableDateString(s.RemindersPausedUntil), reminderConfig, aiMode,
 		s.LeaderboardOptIn, s.LeaderboardAlias, s.NutritionistNotes,
 	)

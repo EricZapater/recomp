@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronUp, Flame, Heart, Weight } from 'lucide-react';
+import { ChevronDown, ChevronUp, Flame, Heart, Route, Trash2, Weight } from 'lucide-react';
 import type { Workout, WorkoutSource } from '../../types/api';
 
 interface WorkoutHistoryTabProps {
   workouts: Workout[];
   sourceFilter: WorkoutSource | 'all';
   onFilterChange: (source: WorkoutSource | 'all') => void;
+  onDeleteManual?: (id: number) => Promise<void>;
 }
 
 const SOURCE_BADGES: Record<WorkoutSource, { label: string; cls: string }> = {
@@ -14,6 +15,7 @@ const SOURCE_BADGES: Record<WorkoutSource, { label: string; cls: string }> = {
   garmin: { label: 'Garmin', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
   coros: { label: 'COROS', cls: 'bg-violet-500/15 text-violet-300 border-violet-500/30' },
   health_connect: { label: 'Health Connect', cls: 'bg-teal-500/15 text-teal-300 border-teal-500/30' },
+  manual: { label: 'Manual', cls: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30' },
 };
 
 function resolveBadge(w: Workout): { label: string; cls: string } {
@@ -29,8 +31,9 @@ function resolveBadge(w: Workout): { label: string; cls: string } {
   return SOURCE_BADGES[w.source] ?? SOURCE_BADGES.hevy;
 }
 
-export function WorkoutHistoryTab({ workouts, sourceFilter, onFilterChange }: WorkoutHistoryTabProps) {
+export function WorkoutHistoryTab({ workouts, sourceFilter, onFilterChange, onDeleteManual }: WorkoutHistoryTabProps) {
   const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   return (
     <div className="space-y-4">
@@ -43,6 +46,7 @@ export function WorkoutHistoryTab({ workouts, sourceFilter, onFilterChange }: Wo
             { key: 'garmin', label: 'Garmin' },
             { key: 'coros', label: 'COROS' },
             { key: 'health_connect', label: 'Health Connect' },
+            { key: 'manual', label: 'Manual' },
           ] as const
         ).map((item) => (
           <button
@@ -115,14 +119,37 @@ export function WorkoutHistoryTab({ workouts, sourceFilter, onFilterChange }: Wo
                           {w.calories_burned} kcal
                         </span>
                       )}
+                      {typeof w.raw_payload?.distance_km === 'number' && w.raw_payload.distance_km > 0 && (
+                        <span className="inline-flex items-center gap-1 text-sky-300">
+                          <Route className="h-3.5 w-3.5" aria-hidden="true" />
+                          {w.raw_payload.distance_km} km
+                        </span>
+                      )}
                     </div>
                   </div>
 
-                  {exercises.length > 0 && (
-                    <span className="mt-1 shrink-0 text-slate-400">
-                      {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                    </span>
-                  )}
+                  <div className="flex shrink-0 items-center gap-1">
+                    {w.source === 'manual' && onDeleteManual && (
+                      <button
+                        type="button"
+                        disabled={deletingId === w.id}
+                        aria-label="Esborrar sessió manual"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeletingId(w.id);
+                          void onDeleteManual(w.id).finally(() => setDeletingId(null));
+                        }}
+                        className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-rose-400 disabled:opacity-40"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    )}
+                    {exercises.length > 0 && (
+                      <span className="mt-1 shrink-0 text-slate-400">
+                        {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                      </span>
+                    )}
+                  </div>
                 </button>
 
                 {isExpanded && exercises.length > 0 && (

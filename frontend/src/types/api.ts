@@ -58,6 +58,7 @@ export interface UserSettings {
   fat_g_target: number;
   steps_target: number;
   strength_sessions_target: number;
+  cardio_sessions_target: number;
   timezone: string;
   reminders_enabled: boolean;
   reminders_paused_until: string | null;
@@ -284,6 +285,7 @@ export interface DashboardData {
     fat_g: number;
     steps: number;
     strength_sessions: number;
+    cardio_sessions: number;
   };
   daily: {
     consumed: MacroTotals;
@@ -313,6 +315,8 @@ export interface DashboardData {
     days_on_protein_target: number;
     strength_sessions_done: number;
     strength_sessions_goal: number;
+    cardio_sessions_done: number;
+    cardio_sessions_goal: number;
     avg_steps: number;
     weigh_ins_count: number;
     avg_weight_kg: number | null;
@@ -321,7 +325,7 @@ export interface DashboardData {
   storage: 'r2' | 'local';
 }
 
-export type WorkoutSource = 'hevy' | 'garmin' | 'coros' | 'health_connect' | 'merged';
+export type WorkoutSource = 'hevy' | 'garmin' | 'coros' | 'health_connect' | 'manual' | 'merged';
 export type DayOfWeek = 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday';
 export type SessionType = 'strength' | 'cardio' | 'rest' | 'other';
 
@@ -434,6 +438,17 @@ export interface HealthIngestResult {
   daily_synced: number;
   workouts_synced: number;
   merged: number;
+}
+
+export interface CreateManualWorkoutPayload {
+  activity_type: string;
+  title?: string;
+  started_at?: string;
+  duration_minutes: number;
+  distance_km?: number | null;
+  avg_hr?: number | null;
+  calories_burned?: number | null;
+  notes?: string;
 }
 
 export interface BodyMetric {

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { RefreshCw, ShieldAlert, Upload } from 'lucide-react';
+import { Plus, RefreshCw, ShieldAlert, Upload } from 'lucide-react';
 import { fetchIntegrations, fetchSettings, importDefaults } from '../api/settings';
 import {
+  createManualWorkout,
+  deleteManualWorkout,
   deleteWorkoutPlanDay,
   importHealthConnectFile,
   listDailyActivity,
@@ -34,6 +36,25 @@ function formatSyncTime(iso: string | null): string {
   return dt.toLocaleString('ca-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
+function defaultLocalDateTime(): string {
+  const now = new Date();
+  const tzOffsetMs = now.getTimezoneOffset() * 60000;
+  return new Date(now.getTime() - tzOffsetMs).toISOString().slice(0, 16);
+}
+
+const MANUAL_SPORTS = [
+  { value: 'running', label: 'Córrer' },
+  { value: 'cycling', label: 'Bici / Ciclisme' },
+  { value: 'swimming', label: 'Piscina / Natació' },
+  { value: 'trail_running', label: 'Trail running' },
+  { value: 'walking', label: 'Caminada ràpida' },
+  { value: 'hiking', label: 'Senderisme' },
+  { value: 'rowing', label: 'Rem' },
+  { value: 'elliptical', label: 'El·líptica' },
+  { value: 'cardio', label: 'Altres cardio' },
+  { value: 'strength_training', label: 'Força' },
+];
+
 export function WorkoutsPage() {
   const [tab, setTab] = useState<TabKey>('plan');
   const [sourceFilter, setSourceFilter] = useState<WorkoutSource | 'all'>('all');
@@ -54,6 +75,17 @@ export function WorkoutsPage() {
   const [mfaCode, setMfaCode] = useState('');
   const [submittingMfa, setSubmittingMfa] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Manual cardio / workout logging
+  const [showManualForm, setShowManualForm] = useState(false);
+  const [manualType, setManualType] = useState('running');
+  const [manualTitle, setManualTitle] = useState('');
+  const [manualStartedAt, setManualStartedAt] = useState(defaultLocalDateTime);
+  const [manualDuration, setManualDuration] = useState('45');
+  const [manualDistance, setManualDistance] = useState('');
+  const [manualCalories, setManualCalories] = useState('');
+  const [manualAvgHR, setManualAvgHR] = useState('');
+  const [savingManual, setSavingManual] = useState(false);
 
   const loadAll = useCallback(async (source: WorkoutSource | 'all') => {
     const [integ, cfg, pl, wk, act] = await Promise.all([
@@ -206,9 +238,170 @@ export function WorkoutsPage() {
     setFeedback({ type: 'ok', text: 'Rutina base importada.' });
   };
 
+  const handleSaveManualWorkout = async (e: FormEvent) => {
+    e.preventDefault();
+    setSavingManual(true);
+    setFeedback(null);
+    try {
+      await createManualWorkout({
+        activity_type: manualType,
+        title: manualTitle.trim() || undefined,
+        started_at: manualStartedAt || undefined,
+        duration_minutes: Number(manualDuration),
+        distance_km: manualDistance.trim() ? Number(manualDistance) : null,
+        calories_burned: manualCalories.trim() ? Number(manualCalories) : null,
+        avg_hr: manualAvgHR.trim() ? Number(manualAvgHR) : null,
+      });
+      await loadAll(sourceFilter);
+      setShowManualForm(false);
+      setManualTitle('');
+      setManualDistance('');
+      setManualCalories('');
+      setManualAvgHR('');
+      setTab('history');
+      setFeedback({ type: 'ok', text: 'Sessió registrada correctament.' });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error registrant sessió' });
+    } finally {
+      setSavingManual(false);
+    }
+  };
+
+  const handleDeleteManual = async (id: number) => {
+    setFeedback(null);
+    try {
+      await deleteManualWorkout(id);
+      await loadAll(sourceFilter);
+      setFeedback({ type: 'ok', text: 'Sessió manual eliminada.' });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'No s\'ha pogut eliminar la sessió' });
+    }
+  };
+
   return (
     <div className="space-y-4">
-      <h1 className="text-xl font-semibold text-white">Entrenaments i Activitat</h1>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-xl font-semibold text-white">Entrenaments i Activitat</h1>
+        <button
+          type="button"
+          onClick={() => setShowManualForm((v) => !v)}
+          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-indigo-500/20 px-3.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/30"
+        >
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{showManualForm ? 'Tancar formulari' : 'Registrar cardio / activitat'}</span>
+        </button>
+      </div>
+
+      {showManualForm && (
+        <form onSubmit={handleSaveManualWorkout} className="space-y-3 rounded-2xl border border-indigo-500/30 bg-slate-900/80 p-4">
+          <h2 className="text-sm font-semibold text-white">Nou registre manual (cardio o força)</h2>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <div>
+              <label htmlFor="mw-type" className="mb-1 block text-xs text-slate-400">Esport</label>
+              <select
+                id="mw-type"
+                value={manualType}
+                onChange={(e) => setManualType(e.target.value)}
+                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white"
+              >
+                {MANUAL_SPORTS.map((sp) => (
+                  <option key={sp.value} value={sp.value}>
+                    {sp.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="mw-duration" className="mb-1 block text-xs text-slate-400">Durada (min)</label>
+              <input
+                id="mw-duration"
+                type="number"
+                required
+                min={1}
+                max={720}
+                value={manualDuration}
+                onChange={(e) => setManualDuration(e.target.value)}
+                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white"
+              />
+            </div>
+            <div>
+              <label htmlFor="mw-when" className="mb-1 block text-xs text-slate-400">Data i hora</label>
+              <input
+                id="mw-when"
+                type="datetime-local"
+                value={manualStartedAt}
+                onChange={(e) => setManualStartedAt(e.target.value)}
+                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white"
+              />
+            </div>
+            <div>
+              <label htmlFor="mw-dist" className="mb-1 block text-xs text-slate-400">Distància (km · opcional)</label>
+              <input
+                id="mw-dist"
+                type="number"
+                step="0.01"
+                min={0}
+                value={manualDistance}
+                onChange={(e) => setManualDistance(e.target.value)}
+                placeholder="Ex: 5.5"
+                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white"
+              />
+            </div>
+            <div>
+              <label htmlFor="mw-cal" className="mb-1 block text-xs text-slate-400">Calories (kcal · opcional)</label>
+              <input
+                id="mw-cal"
+                type="number"
+                min={0}
+                value={manualCalories}
+                onChange={(e) => setManualCalories(e.target.value)}
+                placeholder="Ex: 380"
+                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white"
+              />
+            </div>
+            <div>
+              <label htmlFor="mw-hr" className="mb-1 block text-xs text-slate-400">FC mitjana (bpm · opcional)</label>
+              <input
+                id="mw-hr"
+                type="number"
+                min={30}
+                max={240}
+                value={manualAvgHR}
+                onChange={(e) => setManualAvgHR(e.target.value)}
+                placeholder="Ex: 142"
+                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white"
+              />
+            </div>
+          </div>
+          <div>
+            <label htmlFor="mw-title" className="mb-1 block text-xs text-slate-400">Títol / notes (opcional)</label>
+            <input
+              id="mw-title"
+              type="text"
+              value={manualTitle}
+              onChange={(e) => setManualTitle(e.target.value)}
+              placeholder="Ex: Piscina crol suau, Sortida bici Z2..."
+              className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowManualForm(false)}
+              className="min-h-[38px] rounded-xl border border-slate-700 px-3.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
+            >
+              Cancel·lar
+            </button>
+            <button
+              type="submit"
+              disabled={savingManual}
+              className="min-h-[38px] rounded-xl bg-indigo-500 px-4 text-xs font-semibold text-white hover:bg-indigo-400 disabled:opacity-50"
+            >
+              {savingManual ? 'Desant...' : 'Desar sessió'}
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Sync status & actions */}
       <section className="grid gap-2.5 sm:grid-cols-2">
@@ -399,6 +592,7 @@ export function WorkoutsPage() {
           workouts={workouts}
           sourceFilter={sourceFilter}
           onFilterChange={setSourceFilter}
+          onDeleteManual={handleDeleteManual}
         />
       ) : (
         <DailyActivityTab activity={activity} stepsTarget={stepsTarget} />

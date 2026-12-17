@@ -370,3 +370,37 @@ func (h *Handler) ImportHealthConnectFile(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, res)
 }
+
+func (h *Handler) CreateManualWorkout(c *gin.Context) {
+	var in CreateManualWorkoutInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Dades de la sessió no vàlides"})
+		return
+	}
+	userID := c.GetString("user_id")
+	created, err := h.service.CreateManualWorkout(c.Request.Context(), userID, in)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusCreated, created)
+}
+
+func (h *Handler) DeleteManualWorkout(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Identificador no vàlid"})
+		return
+	}
+	userID := c.GetString("user_id")
+	err = h.service.DeleteManualWorkout(c.Request.Context(), userID, id)
+	if errors.Is(err, ErrWorkoutNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Sessió manual no trobada o no es pot esborrar"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error esborrant sessió"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}

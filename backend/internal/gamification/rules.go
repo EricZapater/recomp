@@ -76,17 +76,31 @@ func ClampStat(v int) int {
 
 // IsHybridBalanced reports whether all 5 attributes are >= 60, unlocking the +15% XP bonus.
 func IsHybridBalanced(p Profile) bool {
+	return IsHybridBalancedForTargets(p, 4)
+}
+
+// IsHybridBalancedForTargets adapts balance checks when strength sessions target is 0 (e.g. steps/cardio-only).
+func IsHybridBalancedForTargets(p Profile, strengthGoal int) bool {
+	if strengthGoal <= 0 {
+		return p.END >= 60 && p.VIT >= 60 && p.REC >= 60 && p.INT >= 60
+	}
 	return p.STR >= 60 && p.END >= 60 && p.VIT >= 60 && p.REC >= 60 && p.INT >= 60
 }
 
 // ComputeArchetype derives the live RPG archetype from the user's 5 attributes.
 func ComputeArchetype(p Profile) ArchetypeInfo {
-	hybrid := IsHybridBalanced(p)
-	if p.STR >= 70 && p.END >= 70 && p.VIT >= 70 && p.REC >= 70 && p.INT >= 70 {
+	return ComputeArchetypeForTargets(p, 4)
+}
+
+// ComputeArchetypeForTargets derives the live RPG archetype accounting for active training pillars.
+func ComputeArchetypeForTargets(p Profile, strengthGoal int) ArchetypeInfo {
+	hybrid := IsHybridBalancedForTargets(p, strengthGoal)
+	allHigh := p.END >= 70 && p.VIT >= 70 && p.REC >= 70 && p.INT >= 70 && (strengthGoal <= 0 || p.STR >= 70)
+	if allHigh {
 		return ArchetypeInfo{
 			Code:        "hybrid_athlete",
 			Name:        "Atleta Híbrid",
-			Description: "Domines força, resistència, nutrició, descans i registre amb equilibri complet (+15% XP).",
+			Description: "Domines resistència, nutrició, descans i registre amb equilibri complet (+15% XP).",
 			HybridBonus: true,
 		}
 	}
@@ -95,11 +109,16 @@ func ComputeArchetype(p Profile) ArchetypeInfo {
 		code  string
 		score int
 	}{
-		{"str", p.STR},
 		{"end", p.END},
 		{"vit", p.VIT},
 		{"rec", p.REC},
 		{"int", p.INT},
+	}
+	if strengthGoal > 0 {
+		vals = append([]struct {
+			code  string
+			score int
+		}{{"str", p.STR}}, vals...)
 	}
 
 	minScore, maxScore, sum := vals[0].score, vals[0].score, 0
@@ -165,18 +184,21 @@ func ComputeArchetype(p Profile) ArchetypeInfo {
 
 // ComputeBottleneck identifies the lowest attribute and suggests how to improve it.
 func ComputeBottleneck(p Profile) BottleneckInfo {
+	return ComputeBottleneckForTargets(p, 4, 0)
+}
+
+// ComputeBottleneckForTargets identifies the lowest active attribute given strength and cardio targets.
+func ComputeBottleneckForTargets(p Profile, strengthGoal, cardioGoal int) BottleneckInfo {
+	endHint := "Assoleix l'objectiu diari de passos NEAT."
+	if cardioGoal > 0 {
+		endHint = fmt.Sprintf("Assoleix l'objectiu diari de passos i completa les %d sessions de cardio setmanals (córrer, bici, piscina...).", cardioGoal)
+	}
 	candidates := []BottleneckInfo{
-		{
-			Stat:  "str",
-			Label: "Força (STR)",
-			Score: p.STR,
-			Hint:  "Completa les sessions de força planificades a la setmana i cerca progressió de volum o càrrega.",
-		},
 		{
 			Stat:  "end",
 			Label: "Resistència (END)",
 			Score: p.END,
-			Hint:  "Assoleix l'objectiu diari de passos NEAT i no et saltis el Cardio Z2.",
+			Hint:  endHint,
 		},
 		{
 			Stat:  "vit",
@@ -196,6 +218,14 @@ func ComputeBottleneck(p Profile) BottleneckInfo {
 			Score: p.INT,
 			Hint:  "Registra tots els àpats (encara que no siguin perfectes) i mantén els pesatges al dia.",
 		},
+	}
+	if strengthGoal > 0 {
+		candidates = append([]BottleneckInfo{{
+			Stat:  "str",
+			Label: "Força (STR)",
+			Score: p.STR,
+			Hint:  "Completa les sessions de força planificades a la setmana i cerca progressió de volum o càrrega.",
+		}}, candidates...)
 	}
 
 	lowest := candidates[0]
@@ -585,6 +615,15 @@ func AchievementCatalog() []AchievementDef {
 			RewardRC:    50,
 		},
 		{
+			Code:        "first_cardio_week",
+			Category:    "end",
+			Title:       "Motor Aeròbic",
+			Description: "Completa l'objectiu setmanal de sessions de cardio.",
+			Icon:        "activity",
+			RewardXP:    150,
+			RewardRC:    50,
+		},
+		{
 			Code:        "steps_10k_day",
 			Category:    "end",
 			Title:       "Passos de 10K",
@@ -655,14 +694,19 @@ type MissionTemplate struct {
 
 // SelectWeeklyMissions chooses 3 weekly missions prioritized by the user's lowest attributes.
 func SelectWeeklyMissions(p Profile, strengthGoal int) []MissionTemplate {
-	if strengthGoal <= 0 {
-		strengthGoal = 4
-	}
-	candidates := []struct {
+	return SelectWeeklyMissionsForTargets(p, strengthGoal, 0)
+}
+
+// SelectWeeklyMissionsForTargets chooses up to 3 weekly missions respecting strength=0 / cardio>0 targets.
+func SelectWeeklyMissionsForTargets(p Profile, strengthGoal, cardioGoal int) []MissionTemplate {
+	type missionCand struct {
 		score    int
 		template MissionTemplate
-	}{
-		{
+	}
+	var candidates []missionCand
+
+	if strengthGoal > 0 {
+		candidates = append(candidates, missionCand{
 			score: p.STR,
 			template: MissionTemplate{
 				Code:        "weekly_strength",
@@ -674,21 +718,39 @@ func SelectWeeklyMissions(p Profile, strengthGoal int) []MissionTemplate {
 				RewardRC:    50,
 				StatBonus:   5,
 			},
+		})
+	}
+
+	candidates = append(candidates, missionCand{
+		score: p.VIT,
+		template: MissionTemplate{
+			Code:        "weekly_protein",
+			Category:    "vit",
+			Title:       "Proteïna blindada (5 dies)",
+			Description: "Arriba al ≥90% del teu objectiu de proteïna 5 dies de la setmana.",
+			TargetValue: 5,
+			RewardXP:    150,
+			RewardRC:    40,
+			StatBonus:   5,
 		},
-		{
-			score: p.VIT,
+	})
+
+	if cardioGoal > 0 {
+		candidates = append(candidates, missionCand{
+			score: p.END,
 			template: MissionTemplate{
-				Code:        "weekly_protein",
-				Category:    "vit",
-				Title:       "Proteïna blindada (5 dies)",
-				Description: "Arriba al ≥90% del teu objectiu de proteïna 5 dies de la setmana.",
-				TargetValue: 5,
-				RewardXP:    150,
-				RewardRC:    40,
+				Code:        "weekly_cardio",
+				Category:    "end",
+				Title:       fmt.Sprintf("Motor Cardio (%d sessions)", cardioGoal),
+				Description: fmt.Sprintf("Completa %d sessions de cardio (córrer, bici, piscina...) aquesta setmana.", cardioGoal),
+				TargetValue: cardioGoal,
+				RewardXP:    180,
+				RewardRC:    45,
 				StatBonus:   5,
 			},
-		},
-		{
+		})
+	} else {
+		candidates = append(candidates, missionCand{
 			score: p.END,
 			template: MissionTemplate{
 				Code:        "weekly_steps",
@@ -700,8 +762,11 @@ func SelectWeeklyMissions(p Profile, strengthGoal int) []MissionTemplate {
 				RewardRC:    35,
 				StatBonus:   5,
 			},
-		},
-		{
+		})
+	}
+
+	candidates = append(candidates,
+		missionCand{
 			score: p.REC,
 			template: MissionTemplate{
 				Code:        "weekly_sleep",
@@ -714,7 +779,7 @@ func SelectWeeklyMissions(p Profile, strengthGoal int) []MissionTemplate {
 				StatBonus:   5,
 			},
 		},
-		{
+		missionCand{
 			score: p.INT,
 			template: MissionTemplate{
 				Code:        "weekly_honest_log",
@@ -727,7 +792,7 @@ func SelectWeeklyMissions(p Profile, strengthGoal int) []MissionTemplate {
 				StatBonus:   5,
 			},
 		},
-	}
+	)
 
 	sort.SliceStable(candidates, func(i, j int) bool {
 		return candidates[i].score < candidates[j].score

@@ -6,6 +6,9 @@ import (
 	"time"
 )
 
+// SQLIsStrengthCondition is the canonical PostgreSQL predicate matching strength sessions in workouts.
+const SQLIsStrengthCondition = "(source IN ('hevy', 'merged') OR LOWER(COALESCE(activity_type, '')) IN ('strength', 'strength_training', 'weightlifting', 'gym', 'calisthenics', 'functional_strength'))"
+
 // IsGarminStrengthType reports whether an activity type represents strength or gym training.
 func IsGarminStrengthType(activityType string) bool {
 	return IsWearableStrengthType(activityType)

@@ -27,6 +27,7 @@ type UpdateSettingsInput struct {
 	FatGTarget             int             `json:"fat_g_target"`
 	StepsTarget            int             `json:"steps_target"`
 	StrengthSessionsTarget int             `json:"strength_sessions_target"`
+	CardioSessionsTarget   int             `json:"cardio_sessions_target"`
 	Timezone               string          `json:"timezone"`
 	RemindersEnabled       bool            `json:"reminders_enabled"`
 	RemindersPausedUntil   *string         `json:"reminders_paused_until"`
@@ -91,7 +92,7 @@ func (s *Service) UpdateSettings(ctx context.Context, userID string, in UpdateSe
 	if in.ProteinGTarget < 20 || in.CarbsGTarget < 0 || in.FatGTarget < 10 {
 		return nil, fmt.Errorf("objectius de macronutrients no vàlids")
 	}
-	if in.StepsTarget < 0 || in.StrengthSessionsTarget < 0 || in.StrengthSessionsTarget > 14 {
+	if in.StepsTarget < 0 || in.StrengthSessionsTarget < 0 || in.StrengthSessionsTarget > 14 || in.CardioSessionsTarget < 0 || in.CardioSessionsTarget > 14 {
 		return nil, fmt.Errorf("objectius d'activitat no vàlids")
 	}
 	tz := strings.TrimSpace(in.Timezone)
@@ -134,6 +135,7 @@ func (s *Service) UpdateSettings(ctx context.Context, userID string, in UpdateSe
 		FatGTarget:             in.FatGTarget,
 		StepsTarget:            in.StepsTarget,
 		StrengthSessionsTarget: in.StrengthSessionsTarget,
+		CardioSessionsTarget:   in.CardioSessionsTarget,
 		Timezone:               tz,
 		RemindersEnabled:       in.RemindersEnabled,
 		RemindersPausedUntil:   in.RemindersPausedUntil,

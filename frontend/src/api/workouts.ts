@@ -1,5 +1,6 @@
 import { apiFetch } from './client';
 import type {
+  CreateManualWorkoutPayload,
   DailyActivity,
   DayOfWeek,
   HealthConnectTokenResponse,
@@ -112,5 +113,18 @@ export function importHealthConnectFile(file: File): Promise<HealthIngestResult>
   return apiFetch('/api/sync/health-connect/import', {
     method: 'POST',
     body: form,
+  });
+}
+
+export function createManualWorkout(payload: CreateManualWorkoutPayload): Promise<Workout> {
+  return apiFetch('/api/workouts/manual', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteManualWorkout(id: number): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/workouts/${id}`, {
+    method: 'DELETE',
   });
 }

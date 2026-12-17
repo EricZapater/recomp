@@ -7,6 +7,8 @@ import (
 	"math"
 	"strings"
 	"time"
+
+	"recomp/backend/internal/workouts"
 )
 
 var ErrRewardNotFound = errors.New("recompensa no trobada")
@@ -573,9 +575,9 @@ func (r *Repository) LoadDayData(ctx context.Context, userID, dateStr, tz string
 	var maxVol sql.NullFloat64
 	if err := r.db.QueryRowContext(ctx, `
 		SELECT
-			COALESCE(SUM(CASE WHEN (source IN ('hevy', 'merged') OR activity_type = 'strength') THEN 1 ELSE 0 END), 0)::int,
-			COALESCE(SUM(CASE WHEN NOT (source IN ('hevy', 'merged') OR activity_type = 'strength') THEN 1 ELSE 0 END), 0)::int,
-			MAX(CASE WHEN (source IN ('hevy', 'merged') OR activity_type = 'strength') THEN total_volume_kg ELSE NULL END)::float8
+			COALESCE(SUM(CASE WHEN `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int,
+			COALESCE(SUM(CASE WHEN NOT `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int,
+			MAX(CASE WHEN `+workouts.SQLIsStrengthCondition+` THEN total_volume_kg ELSE NULL END)::float8
 		FROM workouts
 		WHERE user_id = $1::uuid AND started_at >= $2 AND started_at < $3`,
 		userID, dayStart.UTC(), dayEnd.UTC(),
@@ -589,7 +591,7 @@ func (r *Repository) LoadDayData(ctx context.Context, userID, dateStr, tz string
 			SELECT MAX(total_volume_kg)::float8
 			FROM workouts
 			WHERE user_id = $1::uuid AND started_at < $2
-			  AND (source IN ('hevy', 'merged') OR activity_type = 'strength')`,
+			  AND `+workouts.SQLIsStrengthCondition,
 			userID, dayStart.UTC(),
 		).Scan(&priorVol); err == nil && priorVol.Valid {
 			d.PriorMaxVolumeKG = priorVol.Float64
@@ -694,15 +696,16 @@ func (r *Repository) LoadWeeklyProgressCounts(
 		return counts, err
 	}
 
-	// Strength sessions this week
+	// Strength & cardio sessions this week
 	if err := r.db.QueryRowContext(ctx, `
-		SELECT COUNT(*)::int
+		SELECT
+			COALESCE(SUM(CASE WHEN `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int,
+			COALESCE(SUM(CASE WHEN NOT `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int
 		FROM workouts
 		WHERE user_id = $1::uuid
-		  AND started_at >= $2 AND started_at < $3
-		  AND (source IN ('hevy', 'merged') OR activity_type = 'strength')`,
+		  AND started_at >= $2 AND started_at < $3`,
 		userID, weekStart.UTC(), weekEnd.UTC(),
-	).Scan(&counts.StrengthSessions); err != nil {
+	).Scan(&counts.StrengthSessions, &counts.CardioSessions); err != nil {
 		return counts, err
 	}
 
@@ -724,10 +727,13 @@ func (r *Repository) LoadAchievementStats(
 	ctx context.Context,
 	userID, tz string,
 	weekStart, weekEnd time.Time,
-	proteinTarget, strengthGoal int,
+	proteinTarget, strengthGoal, cardioGoal int,
 	initialWeight *float64,
 ) (AchievementStats, error) {
-	stats := AchievementStats{StrengthGoal: strengthGoal}
+	stats := AchievementStats{
+		StrengthGoal: strengthGoal,
+		CardioGoal:   cardioGoal,
+	}
 
 	_ = r.db.QueryRowContext(ctx, `
 		SELECT COUNT(*)::int FROM meals WHERE user_id = $1::uuid`,
@@ -735,13 +741,14 @@ func (r *Repository) LoadAchievementStats(
 	).Scan(&stats.TotalMealsLogged)
 
 	_ = r.db.QueryRowContext(ctx, `
-		SELECT COUNT(*)::int
+		SELECT
+			COALESCE(SUM(CASE WHEN `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int,
+			COALESCE(SUM(CASE WHEN NOT `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int
 		FROM workouts
 		WHERE user_id = $1::uuid
-		  AND started_at >= $2 AND started_at < $3
-		  AND (source IN ('hevy', 'merged') OR activity_type = 'strength')`,
+		  AND started_at >= $2 AND started_at < $3`,
 		userID, weekStart.UTC(), weekEnd.UTC(),
-	).Scan(&stats.StrengthThisWeek)
+	).Scan(&stats.StrengthThisWeek, &stats.CardioThisWeek)
 
 	_ = r.db.QueryRowContext(ctx, `
 		SELECT COALESCE(MAX(steps), 0)::int
