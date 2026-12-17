@@ -312,6 +312,29 @@ func (s *Service) ListDailyActivity(ctx context.Context, userID string, days int
 	return s.repo.ListDailyActivity(ctx, userID, days)
 }
 
+func (s *Service) UpsertManualDailyActivity(ctx context.Context, userID, dateStr string, in UpsertManualDailyActivityInput) (*DailyActivity, error) {
+	cleanDate := strings.TrimSpace(dateStr)
+	if _, err := time.Parse("2006-01-02", cleanDate); err != nil {
+		return nil, fmt.Errorf("data no vàlida (format esperat YYYY-MM-DD)")
+	}
+	if in.Steps == nil && in.ActiveKcal == nil && in.SleepMinutes == nil && in.RestingHR == nil {
+		return nil, fmt.Errorf("cal indicar com a mínim passos, son, calories o FC")
+	}
+	if in.Steps != nil && (*in.Steps < 0 || *in.Steps > 200000) {
+		return nil, fmt.Errorf("nombre de passos fora de rang (0–200.000)")
+	}
+	if in.ActiveKcal != nil && (*in.ActiveKcal < 0 || *in.ActiveKcal > 20000) {
+		return nil, fmt.Errorf("calories actives fora de rang (0–20.000)")
+	}
+	if in.SleepMinutes != nil && (*in.SleepMinutes < 0 || *in.SleepMinutes > 1440) {
+		return nil, fmt.Errorf("minuts de son fora de rang (0–1440)")
+	}
+	if in.RestingHR != nil && (*in.RestingHR < 25 || *in.RestingHR > 220) {
+		return nil, fmt.Errorf("freqüència cardíaca en repòs fora de rang (25–220)")
+	}
+	return s.repo.UpsertManualDailyActivity(ctx, userID, cleanDate, in)
+}
+
 func (s *Service) ListWorkoutPlans(ctx context.Context, userID string) ([]WorkoutPlanDay, error) {
 	return s.repo.ListWorkoutPlans(ctx, userID)
 }

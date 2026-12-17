@@ -3,6 +3,9 @@ package workouts
 import (
 	"archive/zip"
 	"bytes"
+	"database/sql"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -99,5 +102,92 @@ func TestParseHealthConnectCSVAndZip(t *testing.T) {
 	}
 	if len(bZip.Daily) != 2 || len(bZip.Workouts) != 1 || bZip.Workouts[0].ExternalID != "zip-w1" {
 		t.Fatalf("unexpected ZIP bundle: %+v", bZip)
+	}
+}
+
+func TestParseIOSShortcutsLocalizedJSON(t *testing.T) {
+	now := time.Date(2026, 12, 17, 21, 0, 0, 0, time.UTC)
+	iosPayload := []byte(`{
+		"date": "17/12/2026",
+		"steps": "8.420",
+		"active_energy": "410,6 kcal",
+		"sleep_hours": "7,5 h",
+		"rhr": "54"
+	}`)
+	b, err := ParseHealthConnectJSON(iosPayload, now)
+	if err != nil {
+		t.Fatalf("iOS localized parse failed: %v", err)
+	}
+	if len(b.Daily) != 1 {
+		t.Fatalf("expected 1 daily entry, got %+v", b.Daily)
+	}
+	d := b.Daily[0]
+	if d.ActivityDate != "2026-12-17" || d.Steps != 8420 || d.ActiveKcal != 411 ||
+		d.SleepMinutes == nil || *d.SleepMinutes != 450 || d.RestingHR == nil || *d.RestingHR != 54 {
+		t.Fatalf("unexpected iOS parsed daily entry: %+v", d)
+	}
+}
+
+func TestParseNativeHealthConnectSQLiteZip(t *testing.T) {
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "health_connect_export.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open sqlite failed: %v", err)
+	}
+
+	yday := time.Now().UTC().AddDate(0, 0, -1)
+	dayNoon := time.Date(yday.Year(), yday.Month(), yday.Day(), 12, 0, 0, 0, time.UTC)
+	sleepStart := time.Date(yday.Year(), yday.Month(), yday.Day(), 0, 15, 0, 0, time.UTC)
+	sleepEnd := sleepStart.Add(7*time.Hour + 30*time.Minute)
+	expectedDate := dayNoon.Format("2006-01-02")
+
+	stmts := []string{
+		`CREATE TABLE steps_record_table (count INTEGER, start_time INTEGER, start_zone_offset INTEGER);`,
+		`CREATE TABLE active_calories_burned_record_table (energy REAL, start_time INTEGER, start_zone_offset INTEGER);`,
+		`CREATE TABLE sleep_session_record_table (start_time INTEGER, end_time INTEGER, end_zone_offset INTEGER);`,
+		`CREATE TABLE resting_heart_rate_record_table (beats_per_minute INTEGER, time INTEGER, zone_offset INTEGER);`,
+		`CREATE TABLE exercise_session_record_table (uuid TEXT, exercise_type INTEGER, title TEXT, start_time INTEGER, end_time INTEGER, start_zone_offset INTEGER);`,
+	}
+	for _, s := range stmts {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatalf("sqlite DDL failed: %v", err)
+		}
+	}
+
+	_, _ = db.Exec(`INSERT INTO steps_record_table VALUES (?, ?, 0), (?, ?, 0)`, 5200, dayNoon.UnixMilli(), 3100, dayNoon.Add(time.Hour).UnixMilli())
+	// 385,000 cal -> 385 kcal
+	_, _ = db.Exec(`INSERT INTO active_calories_burned_record_table VALUES (?, ?, 0)`, 385000.0, dayNoon.UnixMilli())
+	_, _ = db.Exec(`INSERT INTO sleep_session_record_table VALUES (?, ?, 0)`, sleepStart.UnixMilli(), sleepEnd.UnixMilli())
+	_, _ = db.Exec(`INSERT INTO resting_heart_rate_record_table VALUES (?, ?, 0)`, 52, dayNoon.UnixMilli())
+	_, _ = db.Exec(`INSERT INTO exercise_session_record_table VALUES (?, ?, ?, ?, ?, 0)`,
+		"hc-uuid-run-1", 56, "Rodatge matí", dayNoon.UnixMilli(), dayNoon.Add(42*time.Minute).UnixMilli())
+	_ = db.Close()
+
+	dbBytes, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatalf("read sqlite failed: %v", err)
+	}
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	zf, _ := zw.Create("health_connect_export.db")
+	_, _ = zf.Write(dbBytes)
+	_ = zw.Close()
+
+	bundle, err := parseHealthConnectZip(buf.Bytes(), time.Now())
+	if err != nil {
+		t.Fatalf("parseHealthConnectZip SQLite failed: %v", err)
+	}
+	if len(bundle.Daily) != 1 {
+		t.Fatalf("expected 1 daily row, got %+v", bundle.Daily)
+	}
+	d := bundle.Daily[0]
+	if d.ActivityDate != expectedDate || d.Steps != 8300 || d.ActiveKcal != 385 ||
+		d.SleepMinutes == nil || *d.SleepMinutes != 450 || d.RestingHR == nil || *d.RestingHR != 52 {
+		t.Fatalf("unexpected SQLite daily row: %+v", d)
+	}
+	if len(bundle.Workouts) != 1 || bundle.Workouts[0].ExternalID != "hc-uuid-run-1" || bundle.Workouts[0].DurationMinutes != 42 {
+		t.Fatalf("unexpected SQLite workout: %+v", bundle.Workouts)
 	}
 }

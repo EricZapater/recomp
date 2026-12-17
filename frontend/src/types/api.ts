@@ -451,6 +451,13 @@ export interface CreateManualWorkoutPayload {
   notes?: string;
 }
 
+export interface UpsertDailyActivityPayload {
+  steps?: number;
+  active_kcal?: number;
+  sleep_minutes?: number | null;
+  resting_hr?: number | null;
+}
+
 export interface BodyMetric {
   id: number;
   user_id: string;

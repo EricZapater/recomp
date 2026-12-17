@@ -119,6 +119,7 @@ export function SettingsPage() {
   const [hcTokenInfo, setHcTokenInfo] = useState<HealthConnectTokenResponse | null>(null);
   const [hcBusy, setHcBusy] = useState(false);
   const [showHCGuide, setShowHCGuide] = useState(false);
+  const [hcGuideTab, setHcGuideTab] = useState<'ios' | 'android'>('ios');
   const [copiedField, setCopiedField] = useState<'url' | 'token' | null>(null);
   const hcFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -1196,13 +1197,14 @@ export function SettingsPage() {
           </div>
         </div>
 
-        {/* Google Health Connect (Android Webhook + Importador) */}
+        {/* Apple Health (iOS) & Google Health Connect (Android) */}
         <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <span className="text-sm font-medium text-white">Google Health Connect (Android)</span>
+              <span className="text-sm font-medium text-white">Apple Health (iOS) i Health Connect (Android)</span>
               <p className="text-[11px] text-slate-400">
-                Rep passos, son, FC repòs i sessions via webhook personal o importa arxius .json, .csv o .zip.
+                Sincronitza via Dreceres d&apos;iOS, webhook d&apos;Android o importa directament el{' '}
+                <code>Health Connect.zip</code> natiu d&apos;Android (.zip / .db / .csv / .json).
               </p>
             </div>
             <span className={`shrink-0 text-xs ${integrations?.health_connect_configured ? 'text-teal-300' : 'text-slate-500'}`}>
@@ -1271,7 +1273,7 @@ export function SettingsPage() {
             <input
               ref={hcFileInputRef}
               type="file"
-              accept=".json,.csv,.zip"
+              accept=".json,.csv,.zip,.db,.sqlite"
               className="hidden"
               onChange={(e) => void handleImportHCFile(e)}
             />
@@ -1282,7 +1284,7 @@ export function SettingsPage() {
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
             >
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Importar (.json / .csv / .zip)</span>
+              <span>Importar (Health Connect .zip / .csv / .json)</span>
             </button>
 
             {hcTokenInfo?.configured && (
@@ -1304,21 +1306,78 @@ export function SettingsPage() {
               className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200"
             >
               {showHCGuide ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-              <span>Com connectar Android Health Connect amb aquest webhook?</span>
+              <span>Guia de connexió automàtica (iPhone Dreceres i Android Health Connect)</span>
             </button>
             {showHCGuide && (
-              <div className="mt-2 space-y-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-[11px] text-slate-300">
-                <p>
-                  Pots enviar dades automàticament des d&apos;Android amb apps pont com <strong>Health Connect Webhook</strong>,{' '}
-                  <strong>HC Gateway</strong> o <strong>Tasker / HTTP Shortcuts</strong> fent un <code>POST</code> amb la capçalera{' '}
-                  <code>Authorization: Bearer &lt;TOKEN&gt;</code>.
-                </p>
-                <pre className="overflow-x-auto rounded-lg bg-slate-950 p-2 text-[10px] text-slate-300">
+              <div className="mt-2 space-y-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-[11px] text-slate-300">
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setHcGuideTab('ios')}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                      hcGuideTab === 'ios' ? 'bg-teal-500 text-slate-950' : 'bg-slate-950 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    iPhone (iOS · Dreceres)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHcGuideTab('android')}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                      hcGuideTab === 'android' ? 'bg-teal-500 text-slate-950' : 'bg-slate-950 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Android (Health Connect)
+                  </button>
+                </div>
+
+                {hcGuideTab === 'ios' ? (
+                  <div className="space-y-2">
+                    <p>
+                      A l&apos;iPhone no cal cap app externa: crea una automatització diària a l&apos;app{' '}
+                      <strong>Dreceres (Shortcuts)</strong> d&apos;Apple (ex. cada nit a les 23:00):
+                    </p>
+                    <ol className="list-decimal space-y-1 pl-4 text-slate-300">
+                      <li>Prem <strong>«Generar token webhook»</strong> aquí dalt i copia la URL i el Token.</li>
+                      <li>
+                        A <strong>Dreceres → Automatització → Nova</strong>, afegeix <em>«Cercar mostres de Salut»</em> per{' '}
+                        <strong>Passos</strong> (avui) i opcionalment <strong>Son</strong> (últimes 24h) / <strong>Energia activa</strong>.
+                      </li>
+                      <li>
+                        Afegeix <em>«Obtenir contingut d&apos;URL»</em> cap a <code>{hcTokenInfo?.webhook_url || 'https://recomp.ericzapater.cat/api/sync/health-ingest'}</code>, mètode <strong>POST</strong>.
+                      </li>
+                      <li>
+                        Capçalera: <code>Authorization</code> = <code>Bearer {hcTokenInfo?.token || 'hc_...'}</code>.
+                      </li>
+                      <li>
+                        Cos JSON (<code>steps</code>, <code>sleep_hours</code> o <code>sleep_minutes</code>, <code>active_kcal</code>, <code>resting_hr</code> — accepta decimals amb coma o punt):
+                      </li>
+                    </ol>
+                    <pre className="overflow-x-auto rounded-lg bg-slate-950 p-2 text-[10px] text-slate-300">
+{`{"steps": "[Passos]", "sleep_hours": "[Hores de son]", "active_kcal": "[Energia activa]"}`}
+                    </pre>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <p>
+                      <strong>Via directa sense apps:</strong> ves a Android{' '}
+                      <em>Configuració → Health Connect → Gestiona les dades → Exporta dades</em>, obtindràs un{' '}
+                      <code>Health Connect.zip</code> (amb la base SQLite interna) i el pots pujar directament amb el botó{' '}
+                      <strong>Importar</strong>.
+                    </p>
+                    <p>
+                      <strong>Via automàtica (webhook):</strong> utilitza <strong>Health Connect Webhook</strong>,{' '}
+                      <strong>HC Gateway</strong> o <strong>Tasker</strong> enviant un <code>POST</code> amb{' '}
+                      <code>Authorization: Bearer &lt;TOKEN&gt;</code>:
+                    </p>
+                    <pre className="overflow-x-auto rounded-lg bg-slate-950 p-2 text-[10px] text-slate-300">
 {`curl -X POST "${hcTokenInfo?.webhook_url || 'https://recomp.ericzapater.cat/api/sync/health-ingest'}" \\
   -H "Authorization: Bearer ${hcTokenInfo?.token || 'hc_...'}" \\
   -H "Content-Type: application/json" \\
   -d '{"date":"2026-12-17","steps":8900,"active_kcal":380,"sleep_minutes":450,"resting_hr":54}'`}
-                </pre>
+                    </pre>
+                  </div>
+                )}
               </div>
             )}
           </div>

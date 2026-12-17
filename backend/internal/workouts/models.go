@@ -110,6 +110,14 @@ type CreateManualWorkoutInput struct {
 	Notes           string   `json:"notes"`
 }
 
+// UpsertManualDailyActivityInput updates one or more daily activity metrics manually for a specific date.
+type UpsertManualDailyActivityInput struct {
+	Steps        *int `json:"steps"`
+	ActiveKcal   *int `json:"active_kcal"`
+	SleepMinutes *int `json:"sleep_minutes"`
+	RestingHR    *int `json:"resting_hr"`
+}
+
 // HevySet represents one set in a Hevy exercise payload.
 type HevySet struct {
 	Index    int      `json:"index"`

@@ -10,6 +10,7 @@ import type {
   SyncCorosResult,
   SyncGarminResult,
   SyncHevyResult,
+  UpsertDailyActivityPayload,
   UpsertPlanDayPayload,
   Workout,
   WorkoutPlanDay,
@@ -126,5 +127,12 @@ export function createManualWorkout(payload: CreateManualWorkoutPayload): Promis
 export function deleteManualWorkout(id: number): Promise<{ ok: boolean }> {
   return apiFetch(`/api/workouts/${id}`, {
     method: 'DELETE',
+  });
+}
+
+export function upsertDailyActivity(date: string, payload: UpsertDailyActivityPayload): Promise<DailyActivity> {
+  return apiFetch(`/api/daily-activity/${encodeURIComponent(date)}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
   });
 }

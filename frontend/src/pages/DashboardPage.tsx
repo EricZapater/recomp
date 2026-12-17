@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -10,12 +10,14 @@ import {
   Flame,
   Footprints,
   HardDrive,
+  Pencil,
   Plus,
   Trophy,
   Utensils,
 } from 'lucide-react';
 import { fetchDashboard } from '../api/dashboard';
 import { fetchGamificationOverview } from '../api/gamification';
+import { upsertDailyActivity } from '../api/workouts';
 import { DateNavigator } from '../components/DateNavigator';
 import { useAuthStore } from '../store/authStore';
 import type { DashboardData, GamificationOverview } from '../types/api';
@@ -66,8 +68,63 @@ export function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Quick manual steps / sleep entry
+  const [editingActivity, setEditingActivity] = useState(false);
+  const [stepsInput, setStepsInput] = useState('');
+  const [sleepHoursInput, setSleepHoursInput] = useState('');
+  const [activeKcalInput, setActiveKcalInput] = useState('');
+  const [restingHRInput, setRestingHRInput] = useState('');
+  const [savingActivity, setSavingActivity] = useState(false);
+
   const handleDateChange = (nextDate: string) => {
+    setEditingActivity(false);
     setSearchParams({ date: nextDate });
+  };
+
+  const openActivityEditor = () => {
+    if (!data) return;
+    setStepsInput(data.daily.activity.steps > 0 ? String(data.daily.activity.steps) : '');
+    setSleepHoursInput(
+      data.daily.activity.sleep_minutes != null && data.daily.activity.sleep_minutes > 0
+        ? String(Math.round((data.daily.activity.sleep_minutes / 60) * 10) / 10)
+        : '',
+    );
+    setActiveKcalInput(data.daily.activity.active_kcal > 0 ? String(data.daily.activity.active_kcal) : '');
+    setRestingHRInput(data.daily.activity.resting_hr != null ? String(data.daily.activity.resting_hr) : '');
+    setEditingActivity(true);
+  };
+
+  const handleSaveDailyActivity = async (e: FormEvent) => {
+    e.preventDefault();
+    setSavingActivity(true);
+    setError(null);
+    try {
+      const payload: {
+        steps?: number;
+        active_kcal?: number;
+        sleep_minutes?: number | null;
+        resting_hr?: number | null;
+      } = {};
+      if (stepsInput.trim() !== '') payload.steps = Number(stepsInput);
+      if (activeKcalInput.trim() !== '') payload.active_kcal = Number(activeKcalInput);
+      if (sleepHoursInput.trim() !== '') {
+        payload.sleep_minutes = Math.round(Number(sleepHoursInput) * 60);
+      }
+      if (restingHRInput.trim() !== '') payload.resting_hr = Number(restingHRInput);
+
+      await upsertDailyActivity(selectedDate, payload);
+      const [freshDash, freshRpg] = await Promise.all([
+        fetchDashboard(selectedDate),
+        fetchGamificationOverview().catch(() => null),
+      ]);
+      setData(freshDash);
+      if (freshRpg) setRpg(freshRpg);
+      setEditingActivity(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No s\'ha pogut desar l\'activitat diària');
+    } finally {
+      setSavingActivity(false);
+    }
   };
 
   useEffect(() => {
@@ -211,15 +268,25 @@ export function DashboardPage() {
             </div>
 
             <div className="border-t border-slate-800 pt-3">
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="inline-flex items-center gap-1.5 font-medium text-slate-300">
                   <Footprints className="h-4 w-4 text-emerald-400" aria-hidden="true" />
                   Passos NEAT
                 </span>
-                <span className="tabular-nums text-slate-400">
-                  <strong className="text-white">{data.daily.activity.steps.toLocaleString('ca-ES')}</strong> /{' '}
-                  {data.targets.steps.toLocaleString('ca-ES')} passos
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="tabular-nums text-slate-400">
+                    <strong className="text-white">{data.daily.activity.steps.toLocaleString('ca-ES')}</strong> /{' '}
+                    {data.targets.steps.toLocaleString('ca-ES')} passos
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => (editingActivity ? setEditingActivity(false) : openActivityEditor())}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800"
+                  >
+                    <Pencil className="h-3 w-3" aria-hidden="true" />
+                    <span>{editingActivity ? 'Tancar' : 'Apuntar'}</span>
+                  </button>
+                </div>
               </div>
               <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-800">
                 <div
@@ -229,6 +296,81 @@ export function DashboardPage() {
                   }}
                 />
               </div>
+
+              {editingActivity && (
+                <form onSubmit={handleSaveDailyActivity} className="mt-3 space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <div>
+                      <label htmlFor="dash-steps" className="mb-1 block text-[11px] text-slate-400">Passos</label>
+                      <input
+                        id="dash-steps"
+                        type="number"
+                        min={0}
+                        max={200000}
+                        value={stepsInput}
+                        onChange={(e) => setStepsInput(e.target.value)}
+                        placeholder="Ex: 8500"
+                        className="min-h-[36px] w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="dash-sleep" className="mb-1 block text-[11px] text-slate-400">Son (hores)</label>
+                      <input
+                        id="dash-sleep"
+                        type="number"
+                        step="0.1"
+                        min={0}
+                        max={24}
+                        value={sleepHoursInput}
+                        onChange={(e) => setSleepHoursInput(e.target.value)}
+                        placeholder="Ex: 7.5"
+                        className="min-h-[36px] w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="dash-kcal" className="mb-1 block text-[11px] text-slate-400">Kcal actives (opc.)</label>
+                      <input
+                        id="dash-kcal"
+                        type="number"
+                        min={0}
+                        value={activeKcalInput}
+                        onChange={(e) => setActiveKcalInput(e.target.value)}
+                        placeholder="Ex: 350"
+                        className="min-h-[36px] w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="dash-rhr" className="mb-1 block text-[11px] text-slate-400">FC repòs (opc.)</label>
+                      <input
+                        id="dash-rhr"
+                        type="number"
+                        min={25}
+                        max={220}
+                        value={restingHRInput}
+                        onChange={(e) => setRestingHRInput(e.target.value)}
+                        placeholder="Ex: 55"
+                        className="min-h-[36px] w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingActivity(false)}
+                      className="min-h-[34px] rounded-lg border border-slate-700 px-3 text-xs text-slate-300 hover:bg-slate-800"
+                    >
+                      Cancel·lar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingActivity}
+                      className="min-h-[34px] rounded-lg bg-teal-500 px-3.5 text-xs font-semibold text-slate-950 hover:bg-teal-400 disabled:opacity-50"
+                    >
+                      {savingActivity ? 'Desant...' : 'Desar'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           </section>
 

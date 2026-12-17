@@ -878,6 +878,46 @@ func (r *Repository) DeleteManualWorkout(ctx context.Context, userID string, id 
 	return nil
 }
 
+func (r *Repository) UpsertManualDailyActivity(ctx context.Context, userID, dateStr string, in UpsertManualDailyActivityInput) (*DailyActivity, error) {
+	hasSteps := in.Steps != nil
+	stepsVal := 0
+	if in.Steps != nil {
+		stepsVal = *in.Steps
+	}
+	hasKcal := in.ActiveKcal != nil
+	kcalVal := 0
+	if in.ActiveKcal != nil {
+		kcalVal = *in.ActiveKcal
+	}
+
+	var d DailyActivity
+	var sleep, rhr sql.NullInt64
+	err := r.db.QueryRowContext(ctx, `
+		INSERT INTO daily_activity (user_id, activity_date, steps, active_kcal, sleep_minutes, resting_hr, synced_at)
+		VALUES ($1, $2::date, $4, $6, $7, $8, NOW())
+		ON CONFLICT (user_id, activity_date) DO UPDATE SET
+			steps = CASE WHEN $3 THEN EXCLUDED.steps ELSE daily_activity.steps END,
+			active_kcal = CASE WHEN $5 THEN EXCLUDED.active_kcal ELSE daily_activity.active_kcal END,
+			sleep_minutes = COALESCE(EXCLUDED.sleep_minutes, daily_activity.sleep_minutes),
+			resting_hr = COALESCE(EXCLUDED.resting_hr, daily_activity.resting_hr),
+			synced_at = NOW()
+		RETURNING TO_CHAR(activity_date, 'YYYY-MM-DD'), steps, active_kcal, sleep_minutes, resting_hr, synced_at`,
+		userID, dateStr, hasSteps, stepsVal, hasKcal, kcalVal, in.SleepMinutes, in.RestingHR,
+	).Scan(&d.ActivityDate, &d.Steps, &d.ActiveKcal, &sleep, &rhr, &d.SyncedAt)
+	if err != nil {
+		return nil, err
+	}
+	if sleep.Valid {
+		v := int(sleep.Int64)
+		d.SleepMinutes = &v
+	}
+	if rhr.Valid {
+		v := int(rhr.Int64)
+		d.RestingHR = &v
+	}
+	return &d, nil
+}
+
 func (r *Repository) ListDailyActivity(ctx context.Context, userID string, days int) ([]DailyActivity, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT TO_CHAR(activity_date, 'YYYY-MM-DD'), steps, active_kcal, sleep_minutes, resting_hr, synced_at

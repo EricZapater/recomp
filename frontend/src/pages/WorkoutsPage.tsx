@@ -13,6 +13,7 @@ import {
   syncCoros,
   syncGarmin,
   syncHevy,
+  upsertDailyActivity,
   upsertWorkoutPlanDay,
 } from '../api/workouts';
 import { DailyActivityTab } from '../components/workouts/DailyActivityTab';
@@ -22,6 +23,7 @@ import type {
   DailyActivity,
   DayOfWeek,
   IntegrationsStatus,
+  UpsertDailyActivityPayload,
   UpsertPlanDayPayload,
   Workout,
   WorkoutPlanDay,
@@ -476,11 +478,11 @@ export function WorkoutsPage() {
 
         <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-3.5">
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-white">Health Connect</p>
+            <p className="text-xs font-semibold text-white">Health Connect / Apple</p>
             <p className="truncate text-[11px] text-slate-400">
               {integrations?.health_connect_configured
                 ? `Últim webhook: ${formatSyncTime(integrations.health_connect_last_sync_at)}`
-                : 'Pots importar .json / .csv / .zip'}
+                : 'Importa Health Connect.zip / CSV'}
             </p>
             {integrations?.health_connect_last_error && (
               <p className="truncate text-[11px] text-rose-400">{integrations.health_connect_last_error}</p>
@@ -489,7 +491,7 @@ export function WorkoutsPage() {
           <input
             ref={hcFileInputRef}
             type="file"
-            accept=".json,.csv,.zip"
+            accept=".json,.csv,.zip,.db,.sqlite"
             className="hidden"
             onChange={(e) => void handleImportHCFile(e)}
           />
@@ -595,7 +597,19 @@ export function WorkoutsPage() {
           onDeleteManual={handleDeleteManual}
         />
       ) : (
-        <DailyActivityTab activity={activity} stepsTarget={stepsTarget} />
+        <DailyActivityTab
+          activity={activity}
+          stepsTarget={stepsTarget}
+          onSaveDailyActivity={async (date, payload: UpsertDailyActivityPayload) => {
+            try {
+              await upsertDailyActivity(date, payload);
+              await loadAll(sourceFilter);
+              setFeedback({ type: 'ok', text: `Activitat de ${date} desada correctament.` });
+            } catch (err) {
+              setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error desant activitat' });
+            }
+          }}
+        />
       )}
     </div>
   );

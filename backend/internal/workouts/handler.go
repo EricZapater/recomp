@@ -357,7 +357,7 @@ func (h *Handler) ImportHealthConnectFile(c *gin.Context) {
 	}
 	defer f.Close()
 
-	data, err := io.ReadAll(io.LimitReader(f, 20<<20))
+	data, err := io.ReadAll(io.LimitReader(f, 40<<20))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Error llegint el fitxer"})
 		return
@@ -369,6 +369,22 @@ func (h *Handler) ImportHealthConnectFile(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, res)
+}
+
+func (h *Handler) UpsertDailyActivity(c *gin.Context) {
+	dateStr := c.Param("date")
+	var in UpsertManualDailyActivityInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Dades d'activitat diària no vàlides"})
+		return
+	}
+	userID := c.GetString("user_id")
+	saved, err := h.service.UpsertManualDailyActivity(c.Request.Context(), userID, dateStr, in)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, saved)
 }
 
 func (h *Handler) CreateManualWorkout(c *gin.Context) {

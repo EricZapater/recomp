@@ -14,6 +14,7 @@ import (
 	"io"
 	"math"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -99,6 +100,101 @@ type HealthIngestBundle struct {
 	Workouts []HealthIngestWorkout
 }
 
+var (
+	reLeadingNum   = regexp.MustCompile(`^[+-]?[\d\s\x{00a0}.,]+`)
+	reSlashDateDMY = regexp.MustCompile(`\b(\d{1,2})/(\d{1,2})/(20\d{2})\b`)
+)
+
+func parseLocalizedNumber(v any) (float64, bool) {
+	switch val := v.(type) {
+	case float64:
+		return val, true
+	case int:
+		return float64(val), true
+	case int64:
+		return float64(val), true
+	case string:
+		raw := strings.TrimSpace(val)
+		if raw == "" {
+			return 0, false
+		}
+		tok := reLeadingNum.FindString(raw)
+		if tok == "" {
+			return 0, false
+		}
+		s := strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(tok), " ", ""), "\u00a0", "")
+		hasDot := strings.Contains(s, ".")
+		hasComma := strings.Contains(s, ",")
+		switch {
+		case hasDot && hasComma:
+			if strings.LastIndex(s, ",") > strings.LastIndex(s, ".") {
+				s = strings.ReplaceAll(s, ".", "")
+				s = strings.ReplaceAll(s, ",", ".")
+			} else {
+				s = strings.ReplaceAll(s, ",", "")
+			}
+		case hasComma:
+			if strings.Count(s, ",") > 1 {
+				s = strings.ReplaceAll(s, ",", "")
+			} else {
+				parts := strings.SplitN(s, ",", 2)
+				if len(parts[1]) == 3 && len(parts[0]) >= 1 && parts[0] != "0" {
+					s = parts[0] + parts[1]
+				} else {
+					s = parts[0] + "." + parts[1]
+				}
+			}
+		case hasDot:
+			if strings.Count(s, ".") > 1 {
+				s = strings.ReplaceAll(s, ".", "")
+			} else {
+				parts := strings.SplitN(s, ".", 2)
+				if len(parts[1]) == 3 && len(parts[0]) >= 1 && parts[0] != "0" {
+					s = parts[0] + parts[1]
+				}
+			}
+		}
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
+	}
+	return 0, false
+}
+
+func parseLocalizedInt(v any) (int, bool) {
+	f, ok := parseLocalizedNumber(v)
+	if !ok {
+		return 0, false
+	}
+	return int(math.Round(f)), true
+}
+
+func parseFlexibleDate(raw string, loc *time.Location) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if loc == nil {
+		loc = time.Local
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.In(loc).Format("2006-01-02")
+		}
+	}
+	if m := reSlashDateDMY.FindStringSubmatch(s); len(m) == 4 {
+		d, errD := strconv.Atoi(m[1])
+		mo, errM := strconv.Atoi(m[2])
+		y, errY := strconv.Atoi(m[3])
+		if errD == nil && errM == nil && errY == nil && d >= 1 && d <= 31 && mo >= 1 && mo <= 12 {
+			return fmt.Sprintf("%04d-%02d-%02d", y, mo, d)
+		}
+	}
+	return normalizeCorosDate(s)
+}
+
 func parseFlexibleTimestamp(raw string, loc *time.Location) (time.Time, bool) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -120,7 +216,7 @@ func parseFlexibleTimestamp(raw string, loc *time.Location) (time.Time, bool) {
 			}
 		}
 	}
-	if d := normalizeCorosDate(s); d != "" {
+	if d := parseFlexibleDate(s, loc); d != "" {
 		if loc == nil {
 			loc = time.UTC
 		}
@@ -409,33 +505,44 @@ func ParseHealthConnectJSON(raw []byte, now time.Time) (*HealthIngestBundle, err
 		}
 	}
 
-	// 4. Flat single-day payload fallback (Tasker / MacroDroid / Shortcuts)
-	flatSteps, _ := jsonNumberInt(doc["steps"])
+	// 4. Flat single-day payload fallback (Tasker / MacroDroid / Apple Shortcuts iOS)
+	flatSteps, _ := parseLocalizedInt(doc["steps"])
 	flatKcal := 0
-	for _, ck := range []string{"active_kcal", "activeKcal", "kcal", "calories"} {
-		if v, ok := jsonNumberInt(doc[ck]); ok && v > 0 {
+	for _, ck := range []string{"active_kcal", "activeKcal", "active_energy", "activeEnergy", "kcal", "calories"} {
+		if v, ok := parseLocalizedInt(doc[ck]); ok && v > 0 {
 			flatKcal = v
 			break
 		}
 	}
 	var flatSleep *int
 	for _, sk := range []string{"sleep_minutes", "sleepMinutes"} {
-		if v, ok := jsonNumberInt(doc[sk]); ok && v > 0 {
+		if v, ok := parseLocalizedInt(doc[sk]); ok && v > 0 {
 			flatSleep = &v
 			break
 		}
 	}
+	if flatSleep == nil {
+		for _, hk := range []string{"sleep_hours", "sleepHours"} {
+			if hrs, ok := parseLocalizedNumber(doc[hk]); ok && hrs > 0 {
+				mins := int(math.Round(hrs * 60))
+				if mins > 0 {
+					flatSleep = &mins
+					break
+				}
+			}
+		}
+	}
 	var flatRHR *int
-	for _, rk := range []string{"resting_hr", "restingHr", "resting_heart_rate"} {
-		if v, ok := jsonNumberInt(doc[rk]); ok && v >= 25 && v <= 200 {
+	for _, rk := range []string{"resting_hr", "restingHr", "resting_heart_rate", "restingHeartRate", "rhr"} {
+		if v, ok := parseLocalizedInt(doc[rk]); ok && v >= 25 && v <= 220 {
 			flatRHR = &v
 			break
 		}
 	}
 	if flatSteps > 0 || flatKcal > 0 || flatSleep != nil || flatRHR != nil {
-		dStr := normalizeCorosDate(jsonString(doc["date"]))
+		dStr := parseFlexibleDate(jsonString(doc["date"]), loc)
 		if dStr == "" {
-			dStr = normalizeCorosDate(jsonString(doc["activity_date"]))
+			dStr = parseFlexibleDate(jsonString(doc["activity_date"]), loc)
 		}
 		if dStr == "" {
 			dStr = now.Format("2006-01-02")
@@ -698,21 +805,23 @@ func (s *Service) IngestHealthPayloadByToken(ctx context.Context, token string, 
 	return s.persistHealthBundle(ctx, userID, bundle)
 }
 
-// ImportHealthConnectFile parses an uploaded .json, .csv, or .zip export and stores daily metrics & workouts.
+// ImportHealthConnectFile parses an uploaded .json, .csv, .db/.sqlite, or .zip export and stores daily metrics & workouts.
 func (s *Service) ImportHealthConnectFile(ctx context.Context, userID, filename string, data []byte) (*HealthIngestResult, error) {
 	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(filename)))
 	var bundle *HealthIngestBundle
 	var err error
 
-	switch ext {
-	case ".json", "":
-		bundle, err = ParseHealthConnectJSON(data, time.Now())
-	case ".csv":
-		bundle, err = ParseHealthConnectCSV(data)
-	case ".zip":
+	switch {
+	case ext == ".db" || ext == ".sqlite" || IsSQLiteBytes(data):
+		bundle, err = ParseHealthConnectSQLite(data, time.Local)
+	case ext == ".zip":
 		bundle, err = parseHealthConnectZip(data, time.Now())
+	case ext == ".csv":
+		bundle, err = ParseHealthConnectCSV(data)
+	case ext == ".json" || ext == "":
+		bundle, err = ParseHealthConnectJSON(data, time.Now())
 	default:
-		return nil, fmt.Errorf("format no suportat (%s). Usa .json, .csv o .zip", ext)
+		return nil, fmt.Errorf("format no suportat (%s). Usa .json, .csv, .zip o .db/.sqlite", ext)
 	}
 	if err != nil {
 		return nil, err
@@ -727,19 +836,23 @@ func parseHealthConnectZip(zipBytes []byte, now time.Time) (*HealthIngestBundle,
 	}
 
 	const maxFiles = 50
-	const maxTotalBytes = 25 << 20 // 25 MiB
+	const maxTotalBytes = 40 << 20 // 40 MiB
 
 	byDate := map[string]*GarminDailyPayload{}
 	var allWorkouts []HealthIngestWorkout
 	var totalRead int64
 	processed := 0
+	loc := now.Location()
+	if loc == nil {
+		loc = time.Local
+	}
 
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
 		}
 		ext := strings.ToLower(filepath.Ext(f.Name))
-		if ext != ".json" && ext != ".csv" {
+		if ext != ".json" && ext != ".csv" && ext != ".db" && ext != ".sqlite" {
 			continue
 		}
 		if processed >= maxFiles {
@@ -763,13 +876,16 @@ func parseHealthConnectZip(zipBytes []byte, now time.Time) (*HealthIngestBundle,
 		}
 		totalRead += int64(len(entryBytes))
 		if totalRead > maxTotalBytes {
-			return nil, fmt.Errorf("el fitxer ZIP supera el límit de seguretat de 25 MB descomprimits")
+			return nil, fmt.Errorf("el fitxer ZIP supera el límit de seguretat de 40 MB descomprimits")
 		}
 
 		var part *HealthIngestBundle
-		if ext == ".json" {
+		switch {
+		case ext == ".db" || ext == ".sqlite" || IsSQLiteBytes(entryBytes):
+			part, err = ParseHealthConnectSQLite(entryBytes, loc)
+		case ext == ".json":
 			part, err = ParseHealthConnectJSON(entryBytes, now)
-		} else {
+		default:
 			part, err = ParseHealthConnectCSV(entryBytes)
 		}
 		if err != nil || part == nil {

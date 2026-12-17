@@ -213,6 +213,7 @@ func main() {
 			protected.GET("/workouts/:id", workoutsHandler.GetWorkout)
 			protected.DELETE("/workouts/:id", workoutsHandler.DeleteManualWorkout)
 			protected.GET("/daily-activity", workoutsHandler.ListDailyActivity)
+			protected.PUT("/daily-activity/:date", workoutsHandler.UpsertDailyActivity)
 			protected.GET("/workout-plan", workoutsHandler.ListWorkoutPlans)
 			protected.PUT("/workout-plan/:day", workoutsHandler.UpsertWorkoutPlanDay)
 			protected.DELETE("/workout-plan/:day", workoutsHandler.DeleteWorkoutPlanDay)
