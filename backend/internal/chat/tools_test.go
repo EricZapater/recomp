@@ -82,3 +82,17 @@ func TestCoachChatPromptGuardrails(t *testing.T) {
 		}
 	}
 }
+
+func TestMorningBriefingPrompt(t *testing.T) {
+	rawPrompt, err := os.ReadFile(filepath.Join("..", "..", "..", "prompts", "morning_briefing.txt"))
+	if err != nil {
+		t.Fatalf("failed reading morning_briefing.txt: %v", err)
+	}
+	prompt := string(rawPrompt)
+	if !strings.Contains(prompt, "{{USER_CONTEXT}}") {
+		t.Fatalf("morning_briefing.txt missing {{USER_CONTEXT}} placeholder")
+	}
+	if !strings.Contains(prompt, "yesterday_date") || !strings.Contains(prompt, "today_date") {
+		t.Fatalf("morning_briefing.txt missing yesterday_date/today_date sections")
+	}
+}

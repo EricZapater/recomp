@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Bot, Loader2, MessageSquarePlus, RotateCcw, Send, Trash2, Wrench } from 'lucide-react';
 import {
   createChatSession,
@@ -43,6 +44,10 @@ function providerBadgeStyle(provider?: string): { label: string; cls: string } {
 }
 
 export function CoachPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedSession = searchParams.get('session');
+  const initialSessionRef = useRef<string | null>(requestedSession);
+
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -55,6 +60,14 @@ export function CoachPage() {
   const [failedMessage, setFailedMessage] = useState<string | null>(null);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  const clearSessionParam = () => {
+    if (searchParams.has('session')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('session');
+      setSearchParams(next, { replace: true });
+    }
+  };
 
   const scrollToBottom = () => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -81,9 +94,12 @@ export function CoachPage() {
           current = [created];
         }
         if (!active) return;
+        const targetId = initialSessionRef.current;
+        const chosen =
+          targetId && current.some((s) => s.id === targetId) ? targetId : current[0].id;
         setSessions(current);
-        setActiveSessionId(current[0].id);
-        await loadMessages(current[0].id);
+        setActiveSessionId(chosen);
+        await loadMessages(chosen);
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : 'Error carregant Coach');
@@ -96,8 +112,39 @@ export function CoachPage() {
     };
   }, [loadMessages]);
 
+  useEffect(() => {
+    if (loading || streaming || !requestedSession || requestedSession === activeSessionId) {
+      return;
+    }
+    let active = true;
+    const syncToRequested = async () => {
+      const existing = sessions.some((s) => s.id === requestedSession);
+      if (!existing) {
+        const refreshed = await listChatSessions();
+        if (!active) return;
+        setSessions(refreshed);
+        if (!refreshed.some((s) => s.id === requestedSession)) {
+          return;
+        }
+      }
+      if (!active) return;
+      setActiveSessionId(requestedSession);
+      setError(null);
+      setFailedMessage(null);
+      setProviderErrors({});
+      await loadMessages(requestedSession);
+    };
+    void syncToRequested().catch((err) => {
+      if (active) setError(err instanceof Error ? err.message : 'Error carregant conversa');
+    });
+    return () => {
+      active = false;
+    };
+  }, [requestedSession, activeSessionId, loading, streaming, sessions, loadMessages]);
+
   const handleSelectSession = async (sid: string) => {
     if (streaming || sid === activeSessionId) return;
+    clearSessionParam();
     setActiveSessionId(sid);
     setError(null);
     setFailedMessage(null);
@@ -111,6 +158,7 @@ export function CoachPage() {
 
   const handleNewSession = async () => {
     if (streaming) return;
+    clearSessionParam();
     setError(null);
     setFailedMessage(null);
     setProviderErrors({});
@@ -126,6 +174,7 @@ export function CoachPage() {
 
   const handleDeleteSession = async () => {
     if (!activeSessionId || streaming) return;
+    clearSessionParam();
     setError(null);
     setFailedMessage(null);
     setProviderErrors({});

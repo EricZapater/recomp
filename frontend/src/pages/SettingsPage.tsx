@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Bell, BellOff, ChevronDown, ChevronUp, LogOut, Send, Smartphone } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Bell, BellOff, ChevronDown, ChevronUp, LogOut, Send, Smartphone, Sparkles } from 'lucide-react';
 import { changePassword } from '../api/auth';
+import { triggerMorningBriefing } from '../api/chat';
 import { fetchPushStatus, sendTestPush } from '../api/push';
 import {
   fetchIntegrations,
@@ -26,6 +28,7 @@ function toOptionalNum(value: string): number | null {
 }
 
 export function SettingsPage() {
+  const navigate = useNavigate();
   const logout = useAuthStore((s) => s.logout);
   const user = useAuthStore((s) => s.user);
 
@@ -57,6 +60,9 @@ export function SettingsPage() {
   const [lunchTime, setLunchTime] = useState('15:30');
   const [neatTime, setNeatTime] = useState('19:30');
   const [dinnerTime, setDinnerTime] = useState('21:30');
+  const [morningBriefingEnabled, setMorningBriefingEnabled] = useState(true);
+  const [morningBriefingTime, setMorningBriefingTime] = useState('05:00');
+  const [runningBriefing, setRunningBriefing] = useState(false);
   const [aiMode, setAiMode] = useState<AIMode>('dual');
   const [savingSettings, setSavingSettings] = useState(false);
 
@@ -110,6 +116,14 @@ export function SettingsPage() {
     setLunchTime(typeof rc.lunch_time === 'string' && rc.lunch_time ? rc.lunch_time : '15:30');
     setNeatTime(typeof rc.neat_time === 'string' && rc.neat_time ? rc.neat_time : '19:30');
     setDinnerTime(typeof rc.dinner_time === 'string' && rc.dinner_time ? rc.dinner_time : '21:30');
+    setMorningBriefingEnabled(
+      typeof rc.morning_briefing_enabled === 'boolean' ? rc.morning_briefing_enabled : true,
+    );
+    setMorningBriefingTime(
+      typeof rc.morning_briefing_time === 'string' && rc.morning_briefing_time
+        ? rc.morning_briefing_time
+        : '05:00',
+    );
     setAiMode(s.ai_mode || 'dual');
   };
 
@@ -181,6 +195,8 @@ export function SettingsPage() {
           lunch_time: lunchTime,
           neat_time: neatTime,
           dinner_time: dinnerTime,
+          morning_briefing_enabled: morningBriefingEnabled,
+          morning_briefing_time: morningBriefingTime,
         },
         ai_mode: aiMode,
       });
@@ -306,6 +322,22 @@ export function SettingsPage() {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'No s\'ha pogut enviar la prova' });
     } finally {
       setTestingPush(false);
+    }
+  };
+
+  const handleRunMorningBriefingNow = async () => {
+    setRunningBriefing(true);
+    setFeedback(null);
+    try {
+      const res = await triggerMorningBriefing(true);
+      navigate(`/coach?session=${encodeURIComponent(res.session.id)}`);
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Error generant el resum matinal',
+      });
+    } finally {
+      setRunningBriefing(false);
     }
   };
 
@@ -517,7 +549,50 @@ export function SettingsPage() {
           </div>
         </div>
 
-        <div>
+          <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="flex cursor-pointer items-center gap-2.5 text-sm font-medium text-white">
+                <input
+                  type="checkbox"
+                  checked={morningBriefingEnabled}
+                  onChange={(e) => setMorningBriefingEnabled(e.target.checked)}
+                  className="h-4 w-4 accent-emerald-500"
+                />
+                <span>Resum matinal del Coach (sync Hevy + Garmin i notificació push)</span>
+              </label>
+
+              <div className="flex items-center gap-2">
+                <label htmlFor="rc-morning-briefing" className="text-xs text-slate-400">
+                  Hora
+                </label>
+                <input
+                  id="rc-morning-briefing"
+                  type="time"
+                  disabled={!morningBriefingEnabled}
+                  value={morningBriefingTime}
+                  onChange={(e) => setMorningBriefingTime(e.target.value)}
+                  className="min-h-[38px] rounded-lg border border-slate-700 bg-slate-950 px-2.5 text-xs text-white disabled:opacity-50"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-slate-400">
+                Crea un fil nou al Coach amb la foto d&apos;ahir, objectius globals i pla d&apos;avui.
+              </p>
+              <button
+                type="button"
+                disabled={runningBriefing}
+                onClick={() => void handleRunMorningBriefingNow()}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{runningBriefing ? 'Generant resum...' : 'Generar resum ara'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div>
           <button
             type="button"
             onClick={() => setShowCustomTimes((v) => !v)}

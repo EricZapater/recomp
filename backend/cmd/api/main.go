@@ -99,6 +99,8 @@ func main() {
 	}
 	pushHandler := webpush.NewHandler(pushSvc, pushRepo)
 	remindersSvc := reminders.NewService(conn, pushSvc, pushRepo)
+	remindersSvc.ConfigureMorningBriefing(workoutsService, chatService)
+	chatHandler.SetMorningBriefingTrigger(remindersSvc.TriggerMorningBriefingNow)
 
 	schedCtx, schedCancel := context.WithCancel(ctx)
 	defer schedCancel()
@@ -193,6 +195,7 @@ func main() {
 			protected.DELETE("/chat/sessions/:id", chatHandler.DeleteSession)
 			protected.GET("/chat/sessions/:id/messages", chatHandler.ListMessages)
 			protected.POST("/chat/sessions/:id/messages", chatHandler.StreamMessage)
+			protected.POST("/chat/morning-briefing", chatHandler.TriggerMorningBriefing)
 
 			protected.GET("/media/*key", mediaHandler.GetObject)
 

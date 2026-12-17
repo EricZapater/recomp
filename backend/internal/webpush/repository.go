@@ -134,3 +134,29 @@ func (r *Repository) LogNotificationSent(ctx context.Context, userID, notifType,
 	)
 	return err
 }
+
+func (r *Repository) ClaimNotificationSlot(ctx context.Context, userID, notifType, scheduledDate string) (bool, error) {
+	res, err := r.db.ExecContext(ctx, `
+		INSERT INTO notification_logs (user_id, notification_type, scheduled_date)
+		VALUES ($1::uuid, $2, $3::date)
+		ON CONFLICT (user_id, notification_type, scheduled_date) DO NOTHING`,
+		userID, notifType, scheduledDate,
+	)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+func (r *Repository) ReleaseNotificationSlot(ctx context.Context, userID, notifType, scheduledDate string) error {
+	_, err := r.db.ExecContext(ctx, `
+		DELETE FROM notification_logs
+		WHERE user_id = $1::uuid AND notification_type = $2 AND scheduled_date = $3::date`,
+		userID, notifType, scheduledDate,
+	)
+	return err
+}

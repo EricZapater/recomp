@@ -321,7 +321,10 @@ func (s *Service) runGeminiCoach(
 	emit StreamEmitter,
 ) (string, []ToolCallSummary, bool, error) {
 	label := ai.ProviderLabel(provider)
-	steps := make([]gemini.StepInput, 0, len(history))
+	steps := make([]gemini.StepInput, 0, len(history)+1)
+	if len(history) > 0 && history[0].Role == "assistant" {
+		steps = append(steps, gemini.NewTextStep("user_input", "Genera el resum matinal d'ahir i el pla d'avui."))
+	}
 	for _, msg := range history {
 		switch msg.Role {
 		case "user":
@@ -424,6 +427,12 @@ func (s *Service) runCloudflareCoach(
 		Role:    "system",
 		Content: systemPrompt,
 	})
+	if len(history) > 0 && history[0].Role == "assistant" {
+		cfMessages = append(cfMessages, ai.CFMessage{
+			Role:    "user",
+			Content: "Genera el resum matinal d'ahir i el pla d'avui.",
+		})
+	}
 	for _, msg := range history {
 		if msg.Role == "user" || msg.Role == "assistant" {
 			cfMessages = append(cfMessages, ai.CFMessage{

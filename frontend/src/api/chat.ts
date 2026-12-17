@@ -26,6 +26,20 @@ export async function listChatMessages(sessionId: string): Promise<ChatMessage[]
   return res.messages;
 }
 
+export interface MorningBriefingResponse {
+  session: ChatSession;
+  messages: ChatMessage[];
+  sync_notes: string[];
+  errors?: string[];
+}
+
+export function triggerMorningBriefing(sendPush = true): Promise<MorningBriefingResponse> {
+  return apiFetch('/api/chat/morning-briefing', {
+    method: 'POST',
+    body: JSON.stringify({ send_push: sendPush }),
+  });
+}
+
 export interface ProviderEventBase {
   provider: string;
   provider_label: string;

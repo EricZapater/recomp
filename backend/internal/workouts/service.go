@@ -3,6 +3,7 @@ package workouts
 import (
 	"context"
 	"fmt"
+	"log"
 	"math"
 	"strings"
 	"time"
@@ -269,4 +270,41 @@ func (s *Service) DeleteWorkoutPlanDay(ctx context.Context, userID, day string) 
 		return fmt.Errorf("dia de la setmana no vàlid")
 	}
 	return s.repo.DeleteWorkoutPlanDay(ctx, userID, dayNorm)
+}
+
+// SyncConfiguredIntegrations syncs whichever of Hevy and Garmin are configured for userID and returns status notes.
+func (s *Service) SyncConfiguredIntegrations(ctx context.Context, userID string, days int) []string {
+	if days <= 0 {
+		days = 3
+	}
+	secrets, err := s.repo.GetIntegrationSecrets(ctx, userID)
+	if err != nil {
+		log.Printf("SyncConfiguredIntegrations error per usuari %s: %v", userID, err)
+		return []string{"No s'han pogut consultar les integracions."}
+	}
+
+	var notes []string
+	if secrets.HevyAPIKeyEnc != "" {
+		res, syncErr := s.SyncHevyForUser(ctx, userID, days)
+		if syncErr != nil {
+			log.Printf("SyncConfiguredIntegrations Hevy error per usuari %s: %v", userID, syncErr)
+			notes = append(notes, "Hevy: error en la sincronització prèvia")
+		} else {
+			notes = append(notes, fmt.Sprintf("Hevy sincronitzat (%d entrenaments revisats)", res.Synced))
+		}
+	}
+
+	if secrets.GarminEmail != "" && secrets.GarminPasswordEnc != "" {
+		res, syncErr := s.SyncGarminForUser(ctx, userID, days)
+		if syncErr != nil {
+			log.Printf("SyncConfiguredIntegrations Garmin error per usuari %s: %v", userID, syncErr)
+			notes = append(notes, "Garmin: error en la sincronització prèvia")
+		} else if res.Status == "mfa_required" {
+			notes = append(notes, "Garmin: requereix verificació MFA (dades pendents d'actualitzar)")
+		} else {
+			notes = append(notes, fmt.Sprintf("Garmin sincronitzat (%d dies, %d activitats)", res.DailySynced, res.WorkoutsSynced))
+		}
+	}
+
+	return notes
 }

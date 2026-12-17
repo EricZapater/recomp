@@ -10,37 +10,50 @@ import (
 	"strings"
 	"time"
 
+	"recomp/backend/internal/chat"
 	"recomp/backend/internal/webpush"
+	"recomp/backend/internal/workouts"
 )
 
 const (
-	TypeWeighIn        = "weigh_in"
-	TypeProgressPhotos = "progress_photos"
-	TypeWorkout        = "workout"
-	TypeMealLunch      = "meal_lunch"
-	TypeNEATSteps      = "neat_steps"
-	TypeMealDinner     = "meal_dinner"
+	TypeWeighIn         = "weigh_in"
+	TypeProgressPhotos  = "progress_photos"
+	TypeWorkout         = "workout"
+	TypeMealLunch       = "meal_lunch"
+	TypeNEATSteps       = "neat_steps"
+	TypeMealDinner      = "meal_dinner"
+	TypeMorningBriefing = "morning_briefing"
 )
 
 // ReminderSchedule configures HH:MM trigger times per user (defaults match SPEC.md).
 type ReminderSchedule struct {
-	WeighInTime string `json:"weigh_in_time"`
-	PhotosTime  string `json:"photos_time"`
-	WorkoutTime string `json:"workout_time"`
-	LunchTime   string `json:"lunch_time"`
-	NEATTime    string `json:"neat_time"`
-	DinnerTime  string `json:"dinner_time"`
+	WeighInTime            string `json:"weigh_in_time"`
+	PhotosTime             string `json:"photos_time"`
+	WorkoutTime            string `json:"workout_time"`
+	LunchTime              string `json:"lunch_time"`
+	NEATTime               string `json:"neat_time"`
+	DinnerTime             string `json:"dinner_time"`
+	MorningBriefingEnabled *bool  `json:"morning_briefing_enabled,omitempty"`
+	MorningBriefingTime    string `json:"morning_briefing_time"`
+}
+
+// IsMorningBriefingEnabled reports whether the daily morning briefing is active for the user.
+func (cfg ReminderSchedule) IsMorningBriefingEnabled() bool {
+	return cfg.MorningBriefingEnabled == nil || *cfg.MorningBriefingEnabled
 }
 
 // DefaultSchedule returns the default reminder schedule.
 func DefaultSchedule() ReminderSchedule {
+	enabledTrue := true
 	return ReminderSchedule{
-		WeighInTime: "08:00",
-		PhotosTime:  "08:30",
-		WorkoutTime: "11:30",
-		LunchTime:   "15:30",
-		NEATTime:    "19:30",
-		DinnerTime:  "21:30",
+		WeighInTime:            "08:00",
+		PhotosTime:             "08:30",
+		WorkoutTime:            "11:30",
+		LunchTime:              "15:30",
+		NEATTime:               "19:30",
+		DinnerTime:             "21:30",
+		MorningBriefingEnabled: &enabledTrue,
+		MorningBriefingTime:    "05:00",
 	}
 }
 
@@ -71,6 +84,13 @@ func ParseReminderSchedule(raw []byte) ReminderSchedule {
 	}
 	if isValidHHMM(custom.DinnerTime) {
 		cfg.DinnerTime = strings.TrimSpace(custom.DinnerTime)
+	}
+	if custom.MorningBriefingEnabled != nil {
+		v := *custom.MorningBriefingEnabled
+		cfg.MorningBriefingEnabled = &v
+	}
+	if isValidHHMM(custom.MorningBriefingTime) {
+		cfg.MorningBriefingTime = strings.TrimSpace(custom.MorningBriefingTime)
 	}
 	return cfg
 }
@@ -147,6 +167,18 @@ func DueReminderTypes(localNow time.Time, pausedUntil *string, cfg ReminderSched
 	return due
 }
 
+// IsMorningBriefingDue reports whether the daily morning Coach briefing should run at localNow.
+func IsMorningBriefingDue(localNow time.Time, pausedUntil *string, cfg ReminderSchedule) bool {
+	if !cfg.IsMorningBriefingEnabled() {
+		return false
+	}
+	localDate := localNow.Format("2006-01-02")
+	if pausedUntil != nil && strings.TrimSpace(*pausedUntil) != "" && localDate <= strings.TrimSpace(*pausedUntil) {
+		return false
+	}
+	return inWindow(localNow, cfg.MorningBriefingTime, 30)
+}
+
 type candidateUser struct {
 	UserID         string
 	Name           string
@@ -158,9 +190,11 @@ type candidateUser struct {
 
 // Service evaluates multi-user notification schedules and dispatches Web Push reminders.
 type Service struct {
-	db       *sql.DB
-	pushSvc  *webpush.Service
-	pushRepo *webpush.Repository
+	db          *sql.DB
+	pushSvc     *webpush.Service
+	pushRepo    *webpush.Repository
+	workoutsSvc *workouts.Service
+	chatSvc     *chat.Service
 }
 
 // NewService creates a reminders Service.
@@ -169,6 +203,136 @@ func NewService(db *sql.DB, pushSvc *webpush.Service, pushRepo *webpush.Reposito
 		db:       db,
 		pushSvc:  pushSvc,
 		pushRepo: pushRepo,
+	}
+}
+
+// ConfigureMorningBriefing wires workouts and chat services needed for daily automated Coach briefings.
+func (s *Service) ConfigureMorningBriefing(workoutsSvc *workouts.Service, chatSvc *chat.Service) {
+	s.workoutsSvc = workoutsSvc
+	s.chatSvc = chatSvc
+}
+
+func loadUserLoc(tz string) *time.Location {
+	loc, err := time.LoadLocation(strings.TrimSpace(tz))
+	if err != nil || loc == nil {
+		loc, _ = time.LoadLocation("Europe/Madrid")
+		if loc == nil {
+			loc = time.UTC
+		}
+	}
+	return loc
+}
+
+func (s *Service) listBriefingCandidateUsers(ctx context.Context) ([]candidateUser, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT u.id::text, u.name, us.timezone, us.steps_target,
+			TO_CHAR(us.reminders_paused_until, 'YYYY-MM-DD'), us.reminder_config
+		FROM users u
+		JOIN user_settings us ON us.user_id = u.id
+		WHERE u.is_active = TRUE
+			AND us.reminders_enabled = TRUE`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var users []candidateUser
+	for rows.Next() {
+		var u candidateUser
+		var paused sql.NullString
+		if err := rows.Scan(&u.UserID, &u.Name, &u.Timezone, &u.StepsTarget, &paused, &u.ReminderConfig); err != nil {
+			return nil, err
+		}
+		if paused.Valid {
+			p := paused.String
+			u.PausedUntil = &p
+		}
+		users = append(users, u)
+	}
+	return users, rows.Err()
+}
+
+// TriggerMorningBriefingNow runs integration sync + Coach briefing generation immediately for userID.
+func (s *Service) TriggerMorningBriefingNow(ctx context.Context, userID string, sendPush bool) (*chat.MorningBriefingResult, error) {
+	if s.chatSvc == nil {
+		return nil, fmt.Errorf("servei de xat no configurat")
+	}
+	var tz string
+	_ = s.db.QueryRowContext(ctx, `SELECT timezone FROM user_settings WHERE user_id = $1::uuid`, userID).Scan(&tz)
+	localNow := time.Now().In(loadUserLoc(tz))
+	return s.executeMorningBriefing(ctx, userID, localNow, sendPush)
+}
+
+func (s *Service) executeMorningBriefing(
+	ctx context.Context,
+	userID string,
+	localNow time.Time,
+	sendPush bool,
+) (*chat.MorningBriefingResult, error) {
+	var syncNotes []string
+	if s.workoutsSvc != nil {
+		syncNotes = s.workoutsSvc.SyncConfiguredIntegrations(ctx, userID, 3)
+	}
+
+	res, err := s.chatSvc.GenerateMorningBriefing(ctx, userID, localNow, syncNotes)
+	if err != nil {
+		return nil, err
+	}
+
+	if sendPush && s.pushSvc != nil && res.Session != nil {
+		payload := webpush.PushPayload{
+			Title: fmt.Sprintf("Bon dia! Resum del %02d/%02d al Coach", localNow.Day(), int(localNow.Month())),
+			Body:  "Ja tens la foto d'ahir, els teus objectius i el pla d'avui en un fil nou.",
+			URL:   fmt.Sprintf("/coach?session=%s", res.Session.ID),
+			Tag:   "recomp-morning-briefing",
+		}
+		if _, _, pushErr := s.pushSvc.SendToUser(ctx, userID, payload); pushErr != nil {
+			log.Printf("morning_briefing: error enviant push a usuari %s: %v", userID, pushErr)
+		}
+	}
+
+	return res, nil
+}
+
+func (s *Service) processMorningBriefings(ctx context.Context, now time.Time) {
+	if s.chatSvc == nil || s.pushRepo == nil {
+		return
+	}
+	users, err := s.listBriefingCandidateUsers(ctx)
+	if err != nil {
+		log.Printf("morning_briefing: error llistant usuaris actius: %v", err)
+		return
+	}
+
+	for _, u := range users {
+		loc := loadUserLoc(u.Timezone)
+		localNow := now.In(loc)
+		localDate := localNow.Format("2006-01-02")
+		cfg := ParseReminderSchedule(u.ReminderConfig)
+
+		if !IsMorningBriefingDue(localNow, u.PausedUntil, cfg) {
+			continue
+		}
+
+		claimed, err := s.pushRepo.ClaimNotificationSlot(ctx, u.UserID, TypeMorningBriefing, localDate)
+		if err != nil {
+			log.Printf("morning_briefing: error reservant slot per usuari %s: %v", u.UserID, err)
+			continue
+		}
+		if !claimed {
+			continue
+		}
+
+		go func(uid string, lNow time.Time, lDate string) {
+			runCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+			defer cancel()
+
+			if _, execErr := s.executeMorningBriefing(runCtx, uid, lNow, true); execErr != nil {
+				log.Printf("morning_briefing: error executant resum per usuari %s: %v", uid, execErr)
+				_ = s.pushRepo.ReleaseNotificationSlot(context.Background(), uid, TypeMorningBriefing, lDate)
+			}
+		}(u.UserID, localNow, localDate)
 	}
 }
 
@@ -205,6 +369,8 @@ func (s *Service) listCandidateUsers(ctx context.Context) ([]candidateUser, erro
 
 // ProcessTick checks every eligible user in their local timezone and sends pending due notifications.
 func (s *Service) ProcessTick(ctx context.Context, now time.Time) {
+	s.processMorningBriefings(ctx, now)
+
 	if s.pushSvc == nil || s.pushRepo == nil {
 		return
 	}

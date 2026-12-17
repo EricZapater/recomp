@@ -86,4 +86,48 @@ func TestParseReminderScheduleOverrides(t *testing.T) {
 	if cfg.WeighInTime != "08:00" {
 		t.Fatalf("expected invalid time to fallback to 08:00, got %s", cfg.WeighInTime)
 	}
+	if cfg.MorningBriefingTime != "05:00" || !cfg.IsMorningBriefingEnabled() {
+		t.Fatalf("expected default morning briefing 05:00 enabled, got %s enabled=%v", cfg.MorningBriefingTime, cfg.IsMorningBriefingEnabled())
+	}
+
+	rawCustom := []byte(`{"morning_briefing_time":"06:15","morning_briefing_enabled":false}`)
+	cfg2 := ParseReminderSchedule(rawCustom)
+	if cfg2.MorningBriefingTime != "06:15" || cfg2.IsMorningBriefingEnabled() {
+		t.Fatalf("expected custom morning briefing 06:15 disabled, got %s enabled=%v", cfg2.MorningBriefingTime, cfg2.IsMorningBriefingEnabled())
+	}
+
+	rawInvalid := []byte(`{"morning_briefing_time":"not-a-time"}`)
+	cfg3 := ParseReminderSchedule(rawInvalid)
+	if cfg3.MorningBriefingTime != "05:00" {
+		t.Fatalf("expected invalid morning briefing time to fallback to 05:00, got %s", cfg3.MorningBriefingTime)
+	}
+}
+
+func TestIsMorningBriefingDue(t *testing.T) {
+	madrid, err := time.LoadLocation("Europe/Madrid")
+	if err != nil {
+		t.Fatalf("LoadLocation failed: %v", err)
+	}
+	cfg := DefaultSchedule()
+
+	if !IsMorningBriefingDue(time.Date(2026, 12, 17, 5, 5, 0, 0, madrid), nil, cfg) {
+		t.Fatalf("expected morning briefing due at 05:05")
+	}
+	if IsMorningBriefingDue(time.Date(2026, 12, 17, 4, 55, 0, 0, madrid), nil, cfg) {
+		t.Fatalf("did not expect morning briefing due at 04:55")
+	}
+	if IsMorningBriefingDue(time.Date(2026, 12, 17, 5, 35, 0, 0, madrid), nil, cfg) {
+		t.Fatalf("did not expect morning briefing due at 05:35")
+	}
+
+	paused := "2026-12-20"
+	if IsMorningBriefingDue(time.Date(2026, 12, 17, 5, 5, 0, 0, madrid), &paused, cfg) {
+		t.Fatalf("did not expect morning briefing due while paused")
+	}
+
+	disabled := false
+	cfg.MorningBriefingEnabled = &disabled
+	if IsMorningBriefingDue(time.Date(2026, 12, 17, 5, 5, 0, 0, madrid), nil, cfg) {
+		t.Fatalf("did not expect morning briefing due when disabled")
+	}
 }

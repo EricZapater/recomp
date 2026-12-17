@@ -1,9 +1,11 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sync"
 
@@ -14,12 +16,18 @@ import (
 
 // Handler exposes HTTP endpoints for Coach chat sessions and SSE streaming.
 type Handler struct {
-	service *Service
+	service         *Service
+	briefingTrigger func(ctx context.Context, userID string, sendPush bool) (*MorningBriefingResult, error)
 }
 
 // NewHandler creates a chat Handler.
 func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
+}
+
+// SetMorningBriefingTrigger attaches the handler used by POST /api/chat/morning-briefing.
+func (h *Handler) SetMorningBriefingTrigger(fn func(ctx context.Context, userID string, sendPush bool) (*MorningBriefingResult, error)) {
+	h.briefingTrigger = fn
 }
 
 func (h *Handler) ListSessions(c *gin.Context) {
@@ -130,4 +138,33 @@ func (h *Handler) StreamMessage(c *gin.Context) {
 		}
 		_ = emit("error", map[string]any{"error": msg})
 	}
+}
+
+type triggerMorningBriefingRequest struct {
+	SendPush bool `json:"send_push"`
+}
+
+func (h *Handler) TriggerMorningBriefing(c *gin.Context) {
+	if h.briefingTrigger == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Servei de resum matinal no configurat"})
+		return
+	}
+
+	var req triggerMorningBriefingRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Dades no vàlides"})
+		return
+	}
+
+	userID := c.GetString("user_id")
+	res, err := h.briefingTrigger(c.Request.Context(), userID, req.SendPush)
+	if errors.Is(err, gemini.ErrNotConfigured) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
 }
