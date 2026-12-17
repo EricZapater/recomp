@@ -62,3 +62,23 @@ func TestBuildUserContextAndCoachToolsSchema(t *testing.T) {
 		}
 	}
 }
+
+func TestCoachChatPromptGuardrails(t *testing.T) {
+	rawPrompt, err := os.ReadFile(filepath.Join("..", "..", "..", "prompts", "coach_chat.txt"))
+	if err != nil {
+		t.Fatalf("failed reading coach_chat.txt: %v", err)
+	}
+	prompt := string(rawPrompt)
+
+	required := []string{
+		"{{USER_CONTEXT}}",
+		"Àmbit estricte",
+		"fora d'àmbit",
+		"NO cridis cap eina",
+	}
+	for _, needle := range required {
+		if !strings.Contains(prompt, needle) {
+			t.Fatalf("coach_chat.txt missing required guardrail section/text: %q", needle)
+		}
+	}
+}
