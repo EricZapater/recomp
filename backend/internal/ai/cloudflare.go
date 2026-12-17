@@ -48,6 +48,28 @@ type StreamRoundResult struct {
 	ToolCalls []gemini.FunctionCall
 }
 
+// cfFlexString decodes JSON strings as well as bare JSON numbers/booleans
+// emitted by Cloudflare Workers AI when a single streamed token is numeric or boolean.
+type cfFlexString string
+
+func (s *cfFlexString) UnmarshalJSON(b []byte) error {
+	trimmed := bytes.TrimSpace(b)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*s = ""
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var str string
+		if err := json.Unmarshal(trimmed, &str); err != nil {
+			return err
+		}
+		*s = cfFlexString(str)
+		return nil
+	}
+	*s = cfFlexString(string(trimmed))
+	return nil
+}
+
 // CloudflareClient calls Cloudflare Workers AI via the OpenAI-compatible /ai/v1/chat/completions endpoint.
 type CloudflareClient struct {
 	accountID  string
@@ -385,7 +407,7 @@ func (c *CloudflareClient) StreamChat(
 		var parsed struct {
 			Choices []struct {
 				Message struct {
-					Content   string       `json:"content"`
+					Content   cfFlexString `json:"content"`
 					ToolCalls []CFToolCall `json:"tool_calls"`
 				} `json:"message"`
 			} `json:"choices"`
@@ -405,10 +427,11 @@ func (c *CloudflareClient) StreamChat(
 					Arguments: normalizeJSONArgsString(tc.Function.Arguments),
 				})
 			}
-			if len(result.ToolCalls) == 0 && msg.Content != "" {
-				result.FullText = msg.Content
+			msgContent := string(msg.Content)
+			if len(result.ToolCalls) == 0 && msgContent != "" {
+				result.FullText = msgContent
 				if onDelta != nil {
-					if err := onDelta(msg.Content); err != nil {
+					if err := onDelta(msgContent); err != nil {
 						return nil, err
 					}
 				}
@@ -453,14 +476,14 @@ func (c *CloudflareClient) StreamChat(
 		var chunk struct {
 			Choices []struct {
 				Delta struct {
-					Content   string `json:"content"`
+					Content   cfFlexString `json:"content"`
 					ToolCalls []struct {
 						Index    int    `json:"index"`
 						ID       string `json:"id"`
 						Type     string `json:"type"`
 						Function struct {
-							Name      string `json:"name"`
-							Arguments string `json:"arguments"`
+							Name      string       `json:"name"`
+							Arguments cfFlexString `json:"arguments"`
 						} `json:"function"`
 					} `json:"tool_calls"`
 				} `json:"delta"`
@@ -483,10 +506,11 @@ func (c *CloudflareClient) StreamChat(
 		}
 
 		delta := chunk.Choices[0].Delta
-		if delta.Content != "" {
-			fullText.WriteString(delta.Content)
+		deltaContent := string(delta.Content)
+		if deltaContent != "" {
+			fullText.WriteString(deltaContent)
 			if onDelta != nil {
-				if err := onDelta(delta.Content); err != nil {
+				if err := onDelta(deltaContent); err != nil {
 					return nil, err
 				}
 			}
@@ -505,8 +529,8 @@ func (c *CloudflareClient) StreamChat(
 			if tc.Function.Name != "" {
 				pc.name += tc.Function.Name
 			}
-			if tc.Function.Arguments != "" {
-				pc.argsBuf.WriteString(tc.Function.Arguments)
+			if argsChunk := string(tc.Function.Arguments); argsChunk != "" {
+				pc.argsBuf.WriteString(argsChunk)
 			}
 		}
 	}

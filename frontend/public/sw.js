@@ -29,6 +29,7 @@ self.addEventListener('push', (event) => {
       icon: '/icon.svg',
       badge: '/icon.svg',
       tag: payload.tag || 'recomp-reminder',
+      renotify: true,
       data: { url: payload.url || '/' },
     }),
   );

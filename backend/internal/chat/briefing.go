@@ -18,10 +18,13 @@ import (
 
 // MorningBriefingResult captures the created Coach session and assistant replies for a morning briefing.
 type MorningBriefingResult struct {
-	Session   *ChatSession   `json:"session"`
-	Messages  []*ChatMessage `json:"messages"`
-	SyncNotes []string       `json:"sync_notes"`
-	Errors    []string       `json:"errors,omitempty"`
+	Session    *ChatSession   `json:"session"`
+	Messages   []*ChatMessage `json:"messages"`
+	SyncNotes  []string       `json:"sync_notes"`
+	Errors     []string       `json:"errors,omitempty"`
+	PushSent   int            `json:"push_sent,omitempty"`
+	PushFailed int            `json:"push_failed,omitempty"`
+	PushError  string         `json:"push_error,omitempty"`
 }
 
 // GenerateMorningBriefing builds yesterday's snapshot + global goals + today's plan,

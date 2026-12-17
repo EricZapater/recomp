@@ -287,8 +287,14 @@ func (s *Service) executeMorningBriefing(
 			URL:   fmt.Sprintf("/coach?session=%s", res.Session.ID),
 			Tag:   "recomp-morning-briefing",
 		}
-		if _, _, pushErr := s.pushSvc.SendToUser(ctx, userID, payload); pushErr != nil {
-			log.Printf("morning_briefing: error enviant push a usuari %s: %v", userID, pushErr)
+		sent, failed, pushErr := s.pushSvc.SendToUser(ctx, userID, payload)
+		res.PushSent = sent
+		res.PushFailed = failed
+		if pushErr != nil {
+			res.PushError = pushErr.Error()
+			log.Printf("morning_briefing: error enviant push a usuari %s (sent=%d failed=%d): %v", userID, sent, failed, pushErr)
+		} else {
+			log.Printf("morning_briefing: push enviada a usuari %s (sent=%d failed=%d)", userID, sent, failed)
 		}
 	}
 

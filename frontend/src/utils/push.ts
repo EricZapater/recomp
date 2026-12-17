@@ -47,7 +47,7 @@ export async function getActiveBrowserSubscription(): Promise<PushSubscription |
   return registration.pushManager.getSubscription();
 }
 
-export async function subscribeCurrentDevice(): Promise<PushSubscription> {
+export async function subscribeCurrentDevice(forceResubscribe = false): Promise<PushSubscription> {
   const env = detectPushEnvironment();
   if (!env.isSupported) {
     if (env.isIOS && !env.isStandalone) {
@@ -68,6 +68,10 @@ export async function subscribeCurrentDevice(): Promise<PushSubscription> {
   await navigator.serviceWorker.ready;
 
   let subscription = await registration.pushManager.getSubscription();
+  if (subscription && forceResubscribe) {
+    await subscription.unsubscribe().catch(() => {});
+    subscription = null;
+  }
   if (!subscription) {
     const vapidKey = await fetchVapidKey();
     if (!vapidKey) {

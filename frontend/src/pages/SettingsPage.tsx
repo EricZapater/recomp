@@ -135,7 +135,7 @@ export function SettingsPage() {
         getActiveBrowserSubscription().catch(() => null),
       ]);
       setPushSubCount(status.subscriptions_count);
-      setPushSubscribedHere(Boolean(browserSub));
+      setPushSubscribedHere(Boolean(browserSub) && status.subscriptions_count > 0);
     } catch {
       // Ignore if offline
     }
@@ -149,8 +149,9 @@ export function SettingsPage() {
         hydrateSettingsForm(s);
         setIntegrations(integ);
         setGarminEmail(integ.garmin_email ?? '');
-        if (pStatus) setPushSubCount(pStatus.subscriptions_count);
-        setPushSubscribedHere(Boolean(browserSub));
+        const count = pStatus ? pStatus.subscriptions_count : 0;
+        if (pStatus) setPushSubCount(count);
+        setPushSubscribedHere(Boolean(browserSub) && (pStatus ? count > 0 : true));
       })
       .catch((err) => {
         if (!active) return;
@@ -298,7 +299,7 @@ export function SettingsPage() {
         await unsubscribeCurrentDevice();
         setFeedback({ type: 'ok', text: 'Notificacions desactivades en aquest dispositiu.' });
       } else {
-        await subscribeCurrentDevice();
+        await subscribeCurrentDevice(true);
         setFeedback({ type: 'ok', text: 'Notificacions Web Push activades en aquest dispositiu!' });
       }
       await refreshPushState();

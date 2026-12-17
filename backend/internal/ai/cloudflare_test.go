@@ -117,6 +117,57 @@ func TestCloudflareStreamChatTextAndToolCalls(t *testing.T) {
 	}
 }
 
+func TestCloudflareStreamChatNumericAndBoolTokens(t *testing.T) {
+	sse := strings.Join([]string{
+		`data: {"choices":[{"delta":{"content":"Data: "}}]}`,
+		`data: {"choices":[{"delta":{"content":2026}}]}`,
+		`data: {"choices":[{"delta":{"content":"-"}}]}`,
+		`data: {"choices":[{"delta":{"content":12}}]}`,
+		`data: {"choices":[{"delta":{"content":"-"}}]}`,
+		`data: {"choices":[{"delta":{"content":16}}]}`,
+		`data: {"choices":[{"delta":{"content":", "}}]}`,
+		`data: {"choices":[{"delta":{"content":2404}}]}`,
+		`data: {"choices":[{"delta":{"content":" kcal, "}}]}`,
+		`data: {"choices":[{"delta":{"content":198.5}}]}`,
+		`data: {"choices":[{"delta":{"content":"g, "}}]}`,
+		`data: {"choices":[{"delta":{"content":0}}]}`,
+		`data: {"choices":[{"delta":{"content":" sessions, ok="}}]}`,
+		`data: {"choices":[{"delta":{"content":true}}]}`,
+		`data: {"choices":[{"delta":{"content":null}}]}`,
+		`data: [DONE]`,
+	}, "\n")
+
+	hc := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(sse)),
+			}, nil
+		}),
+	}
+
+	cf := NewCloudflareClientWithHTTPClient("acc-1", "cf-secret", "https://cf.test/accounts", hc)
+	var chunks []string
+	res, err := cf.StreamChat(
+		context.Background(),
+		"@cf/meta/llama-4-scout-17b-16e-instruct",
+		[]CFMessage{{Role: "user", Content: "Resum"}},
+		nil,
+		func(txt string) error {
+			chunks = append(chunks, txt)
+			return nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("StreamChat failed: %v", err)
+	}
+	want := "Data: 2026-12-16, 2404 kcal, 198.5g, 0 sessions, ok=true"
+	if res.FullText != want || strings.Join(chunks, "") != want {
+		t.Fatalf("got %q (chunks %q), want %q", res.FullText, strings.Join(chunks, ""), want)
+	}
+}
+
 func TestRouterDualAndFallbackModes(t *testing.T) {
 	gClient := gemini.NewClientWithHTTPClient("g-key", "https://gemini.test", &http.Client{
 		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {

@@ -323,8 +323,9 @@ func (s *Service) SendToUser(ctx context.Context, userID string, payload PushPay
 
 	var lastErr error
 	for _, sub := range subs {
-		_, gone, errSend := s.SendToSubscription(ctx, sub, payload)
+		status, gone, errSend := s.SendToSubscription(ctx, sub, payload)
 		if gone {
+			log.Printf("webpush: subscripció expirada eliminada (HTTP %d) per usuari %s", status, userID)
 			_ = s.store.DeleteSubscriptionByEndpoint(ctx, sub.Endpoint)
 			failed++
 			lastErr = errSend
@@ -365,12 +366,14 @@ func (s *Service) SendTestToUser(ctx context.Context, userID string) (sent int, 
 
 	var lastErr error
 	for _, sub := range subs {
-		_, gone, errSend := s.SendToSubscription(ctx, sub, payload)
+		status, gone, errSend := s.SendToSubscription(ctx, sub, payload)
 		if gone {
+			log.Printf("webpush: subscripció expirada eliminada (HTTP %d) per usuari %s", status, userID)
 			_ = s.store.DeleteSubscriptionByEndpoint(ctx, sub.Endpoint)
 			failed++
 			lastErr = errSend
 		} else if errSend != nil {
+			log.Printf("webpush: error enviant prova push a usuari %s: %v", userID, errSend)
 			failed++
 			lastErr = errSend
 		} else {
