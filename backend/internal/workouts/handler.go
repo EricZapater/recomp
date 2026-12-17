@@ -152,3 +152,32 @@ func (h *Handler) DeleteWorkoutPlanDay(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
+
+func (h *Handler) ListHevyRoutines(c *gin.Context) {
+	userID := c.GetString("user_id")
+	routines, err := h.service.ListHevyRoutinesForUser(c.Request.Context(), userID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"routines": routines})
+}
+
+type importHevyRoutinesRequest struct {
+	Assignments []ImportRoutineAssignment `json:"assignments" binding:"required"`
+}
+
+func (h *Handler) ImportHevyRoutines(c *gin.Context) {
+	var req importHevyRoutinesRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Cal indicar les rutines i dies a importar"})
+		return
+	}
+	userID := c.GetString("user_id")
+	plan, err := h.service.ImportHevyRoutinesToPlan(c.Request.Context(), userID, req.Assignments)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"plan": plan})
+}

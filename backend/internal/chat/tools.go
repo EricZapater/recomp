@@ -44,6 +44,9 @@ func BuildUserContext(cfg *settings.UserSettings) string {
 	if cfg.GoalSummary != nil && strings.TrimSpace(*cfg.GoalSummary) != "" {
 		lines = append(lines, "- Objectiu principal: "+strings.TrimSpace(*cfg.GoalSummary))
 	}
+	if cfg.NutritionistNotes != nil && strings.TrimSpace(*cfg.NutritionistNotes) != "" {
+		lines = append(lines, "- Pautes i restriccions del nutricionista (respecta-les sempre): "+strings.TrimSpace(*cfg.NutritionistNotes))
+	}
 	lines = append(lines, fmt.Sprintf(
 		"- Objectius nutricionals diaris: %d kcal | Proteïna: %d g | Hidrats: %d g | Greixos: %d g",
 		cfg.KcalTarget, cfg.ProteinGTarget, cfg.CarbsGTarget, cfg.FatGTarget,

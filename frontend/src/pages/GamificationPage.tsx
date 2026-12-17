@@ -6,6 +6,7 @@ import {
   Coins,
   Flame,
   Gift,
+  Medal,
   Plus,
   RefreshCw,
   Shield,
@@ -13,19 +14,22 @@ import {
   Target,
   Trash2,
   Trophy,
+  Users,
 } from 'lucide-react';
 import {
   activateFlexDay,
   createReward,
   deleteReward,
   fetchGamificationOverview,
+  fetchLeaderboard,
   recalculateGamification,
   redeemReward,
+  updateLeaderboardPrefs,
 } from '../api/gamification';
 import { StatsRadarChart } from '../components/gamification/StatsRadarChart';
-import type { GamificationOverview, LedgerEntry, Reward } from '../types/api';
+import type { GamificationOverview, LeaderboardResponse, LedgerEntry, Reward } from '../types/api';
 
-type TabKey = 'overview' | 'missions' | 'shop' | 'ledger';
+type TabKey = 'overview' | 'missions' | 'shop' | 'ranking' | 'ledger';
 
 const STAT_META = [
   { key: 'str', code: 'STR', label: 'Força', barClass: 'bg-rose-400', badgeClass: 'text-rose-300' },
@@ -66,9 +70,28 @@ export function GamificationPage() {
   const [rwCost, setRwCost] = useState('150');
   const [rwFlex, setRwFlex] = useState(false);
 
+  // Leaderboard state
+  const [leaderboard, setLeaderboard] = useState<LeaderboardResponse | null>(null);
+  const [lbMode, setLbMode] = useState<'weekly' | 'global'>('weekly');
+  const [lbOptIn, setLbOptIn] = useState(false);
+  const [lbAlias, setLbAlias] = useState('');
+  const [lbLoading, setLbLoading] = useState(false);
+
   const load = useCallback(async () => {
     const res = await fetchGamificationOverview();
     setData(res);
+  }, []);
+
+  const loadLeaderboard = useCallback(async () => {
+    setLbLoading(true);
+    try {
+      const lb = await fetchLeaderboard();
+      setLeaderboard(lb);
+      setLbOptIn(lb.opted_in);
+      setLbAlias(lb.alias);
+    } finally {
+      setLbLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -87,6 +110,37 @@ export function GamificationPage() {
       active = false;
     };
   }, [load]);
+
+  useEffect(() => {
+    if (tab === 'ranking' && !leaderboard && !lbLoading) {
+      void loadLeaderboard().catch((err) => {
+        setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error carregant rànquing' });
+      });
+    }
+  }, [tab, leaderboard, lbLoading, loadLeaderboard]);
+
+  const handleSaveLeaderboardPrefs = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const updated = await updateLeaderboardPrefs(lbOptIn, lbAlias.trim());
+      setLeaderboard(updated);
+      setLbOptIn(updated.opted_in);
+      setLbAlias(updated.alias);
+      setFeedback({
+        type: 'ok',
+        text: updated.opted_in
+          ? 'Ja participes al rànquing RPG!'
+          : 'Has sortit del rànquing RPG públic.',
+      });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error desant preferències' });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleActivateShield = async () => {
     if (!data || busy) return;
@@ -314,12 +368,13 @@ export function GamificationPage() {
       </section>
 
       {/* Sub-tabs */}
-      <div role="tablist" className="grid grid-cols-4 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/50 p-1">
+      <div role="tablist" className="grid grid-cols-5 gap-1 rounded-2xl border border-slate-800 bg-slate-900/50 p-1">
         {(
           [
             { key: 'overview', label: 'Resum' },
-            { key: 'missions', label: `Missions (${missions.length})` },
+            { key: 'missions', label: `Missions` },
             { key: 'shop', label: 'Botiga' },
+            { key: 'ranking', label: 'Rànquing' },
             { key: 'ledger', label: 'Historial' },
           ] as const
         ).map((item) => (
@@ -654,7 +709,163 @@ export function GamificationPage() {
         </div>
       )}
 
-      {/* TAB 4: LEDGER */}
+      {/* TAB 4: LEADERBOARD */}
+      {tab === 'ranking' && (
+        <div className="space-y-4">
+          <form
+            onSubmit={handleSaveLeaderboardPrefs}
+            className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Users className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                <h2 className="text-sm font-semibold text-white">Privacitat i àlies del rànquing</h2>
+              </div>
+              <span className="text-[11px] text-slate-400">
+                Mai es comparteix pes, fotos ni àpats
+              </span>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
+              <label className="flex min-h-[40px] cursor-pointer items-center gap-2.5 text-xs text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={lbOptIn}
+                  onChange={(e) => setLbOptIn(e.target.checked)}
+                  className="h-4 w-4 accent-emerald-500"
+                />
+                <span>Participar al rànquing multi-usuari</span>
+              </label>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={lbAlias}
+                  onChange={(e) => setLbAlias(e.target.value)}
+                  placeholder="Àlies opcional (si buit, el teu nom)"
+                  className="min-h-[40px] flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="min-h-[40px] shrink-0 rounded-xl bg-emerald-500 px-3.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  Desar
+                </button>
+              </div>
+            </div>
+          </form>
+
+          <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Medal className="h-4 w-4 text-amber-400" aria-hidden="true" />
+                <h2 className="text-sm font-semibold text-white">
+                  {lbMode === 'weekly'
+                    ? `Lliga Setmanal (${leaderboard?.week_start ?? ''})`
+                    : 'Classificació Global'}
+                </h2>
+              </div>
+
+              <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setLbMode('weekly')}
+                  className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                    lbMode === 'weekly' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Setmanal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLbMode('global')}
+                  className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                    lbMode === 'global' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Global
+                </button>
+              </div>
+            </div>
+
+            {lbLoading && !leaderboard ? (
+              <div className="h-32 animate-pulse rounded-xl bg-slate-950/60" />
+            ) : !leaderboard || (lbMode === 'weekly' ? leaderboard.weekly : leaderboard.global).length === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-800 p-5 text-center text-xs text-slate-400">
+                Encara no hi ha cap usuari participant al rànquing. Activa &laquo;Participar al rànquing&raquo; per estrenar-lo!
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {(lbMode === 'weekly' ? leaderboard.weekly : leaderboard.global).map((row) => (
+                  <div
+                    key={row.user_id}
+                    className={`space-y-2 rounded-xl border p-3.5 ${
+                      row.is_current_user
+                        ? 'border-emerald-500/50 bg-emerald-500/10'
+                        : 'border-slate-800 bg-slate-950/70'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold tabular-nums ${
+                            row.rank === 1
+                              ? 'bg-amber-400 text-slate-950'
+                              : row.rank === 2
+                                ? 'bg-slate-300 text-slate-950'
+                                : row.rank === 3
+                                  ? 'bg-amber-700 text-amber-100'
+                                  : 'bg-slate-800 text-slate-300'
+                          }`}
+                        >
+                          #{row.rank}
+                        </span>
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-semibold text-white">{row.display_name}</span>
+                            {row.is_current_user && (
+                              <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                Tu
+                              </span>
+                            )}
+                            <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-sky-300">
+                              Nv.{row.level} · {row.rank_title}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-400">
+                            {row.archetype} · Ratxa {row.tracking_streak}d
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="text-right tabular-nums">
+                        <p className="text-sm font-bold text-emerald-300">
+                          {lbMode === 'weekly' ? `${row.weekly_xp} XP setm.` : `${row.total_xp} XP`}
+                        </p>
+                        <p className="text-[10px] text-slate-400">
+                          {lbMode === 'weekly' ? `Total: ${row.total_xp} XP` : `Setmana: ${row.weekly_xp} XP`}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-5 gap-1.5 text-center text-[10px] tabular-nums">
+                      <span className="rounded bg-slate-900/90 py-1 text-rose-300">STR {row.str}</span>
+                      <span className="rounded bg-slate-900/90 py-1 text-sky-300">END {row.end}</span>
+                      <span className="rounded bg-slate-900/90 py-1 text-emerald-300">VIT {row.vit}</span>
+                      <span className="rounded bg-slate-900/90 py-1 text-violet-300">REC {row.rec}</span>
+                      <span className="rounded bg-slate-900/90 py-1 text-amber-300">INT {row.int}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 5: LEDGER */}
       {tab === 'ledger' && (
         <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
           <h2 className="text-sm font-semibold text-white">Llibre diari de punts</h2>

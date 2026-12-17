@@ -895,3 +895,78 @@ func (r *Repository) ResetDailyHistoryForRecalculate(ctx context.Context, userID
 
 	return redeemedRC, nil
 }
+
+func (r *Repository) GetUserLeaderboardPrefs(ctx context.Context, userID string) (bool, string, error) {
+	var optIn bool
+	var alias sql.NullString
+	err := r.db.QueryRowContext(ctx, `
+		SELECT leaderboard_opt_in, COALESCE(leaderboard_alias, '')
+		FROM user_settings
+		WHERE user_id = $1::uuid`,
+		userID,
+	).Scan(&optIn, &alias)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, "", nil
+	}
+	if err != nil {
+		return false, "", err
+	}
+	return optIn, alias.String, nil
+}
+
+func (r *Repository) UpdateUserLeaderboardPrefs(ctx context.Context, userID string, optIn bool, alias string) error {
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO user_settings (user_id, leaderboard_opt_in, leaderboard_alias, updated_at)
+		VALUES ($1::uuid, $2, NULLIF(LEFT(TRIM($3), 60), ''), NOW())
+		ON CONFLICT (user_id) DO UPDATE SET
+			leaderboard_opt_in = EXCLUDED.leaderboard_opt_in,
+			leaderboard_alias = EXCLUDED.leaderboard_alias,
+			updated_at = NOW()`,
+		userID, optIn, alias,
+	)
+	return err
+}
+
+func (r *Repository) ListOptedInLeaderboardRows(ctx context.Context, weekStartStr string) ([]LeaderboardEntry, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT u.id::text,
+		       COALESCE(NULLIF(TRIM(us.leaderboard_alias), ''), u.name) AS display_name,
+		       COALESCE(gp.total_xp, 0)::int,
+		       COALESCE(gp.level, 1)::int,
+		       COALESCE(gp.tracking_streak, 0)::int,
+		       COALESCE(gp.str_score, 50)::int,
+		       COALESCE(gp.end_score, 50)::int,
+		       COALESCE(gp.vit_score, 50)::int,
+		       COALESCE(gp.rec_score, 50)::int,
+		       COALESCE(gp.int_score, 50)::int,
+		       COALESCE(w.weekly_xp, 0)::int
+		FROM users u
+		JOIN user_settings us ON us.user_id = u.id
+		LEFT JOIN gamification_profiles gp ON gp.user_id = u.id
+		LEFT JOIN (
+			SELECT user_id, COALESCE(SUM(xp_delta), 0)::int AS weekly_xp
+			FROM gamification_ledger
+			WHERE event_date >= $1::date AND xp_delta > 0
+			GROUP BY user_id
+		) w ON w.user_id = u.id
+		WHERE u.is_active = TRUE AND us.leaderboard_opt_in = TRUE`,
+		weekStartStr,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	list := make([]LeaderboardEntry, 0)
+	for rows.Next() {
+		var e LeaderboardEntry
+		if err := rows.Scan(
+			&e.UserID, &e.DisplayName, &e.TotalXP, &e.Level, &e.TrackingStreak,
+			&e.STR, &e.END, &e.VIT, &e.REC, &e.INT, &e.WeeklyXP,
+		); err != nil {
+			return nil, err
+		}
+		list = append(list, e)
+	}
+	return list, rows.Err()
+}

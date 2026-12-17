@@ -64,6 +64,9 @@ export interface UserSettings {
   reminder_config: Record<string, unknown>;
   ai_mode: AIMode;
   ai_providers_available?: AIProvidersAvailable;
+  leaderboard_opt_in: boolean;
+  leaderboard_alias: string | null;
+  nutritionist_notes: string | null;
   updated_at: string;
 }
 
@@ -635,4 +638,91 @@ export interface GamificationOverview {
   ledger: LedgerEntry[];
   today_preview: TodayPreview;
   flex_day_today: boolean;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  user_id: string;
+  display_name: string;
+  is_current_user: boolean;
+  level: number;
+  rank_title: string;
+  archetype: string;
+  total_xp: number;
+  weekly_xp: number;
+  tracking_streak: number;
+  str: number;
+  end: number;
+  vit: number;
+  rec: number;
+  int: number;
+}
+
+export interface LeaderboardResponse {
+  opted_in: boolean;
+  alias: string;
+  week_start: string;
+  weekly: LeaderboardEntry[];
+  global: LeaderboardEntry[];
+}
+
+export interface ImportedMealTemplate {
+  meal_type: MealType;
+  name: string;
+  description: string;
+  kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+}
+
+export interface ImportedCarbEquivalent {
+  food: string;
+  raw_g: number;
+  cooked_g: string;
+  visual: string;
+}
+
+export interface ParsedNutritionPlan {
+  kcal_target: number;
+  protein_g_target: number;
+  carbs_g_target: number;
+  fat_g_target: number;
+  goal_summary: string;
+  nutritionist_notes: string;
+  meal_templates: ImportedMealTemplate[];
+  carb_equivalents: ImportedCarbEquivalent[];
+}
+
+export interface ParseNutritionPlanResponse {
+  provider: string;
+  plan: ParsedNutritionPlan;
+}
+
+export interface ApplyNutritionPlanPayload {
+  plan: ParsedNutritionPlan;
+  replace_templates: boolean;
+  replace_carbs: boolean;
+  update_targets: boolean;
+  update_notes: boolean;
+}
+
+export interface ApplyNutritionPlanResult {
+  templates_inserted: number;
+  carbs_inserted: number;
+  settings_updated: boolean;
+}
+
+export interface HevyRoutineSummary {
+  id: string;
+  title: string;
+  duration_minutes: number;
+  exercises: WorkoutPlanExercise[];
+}
+
+export interface ImportHevyRoutineAssignment {
+  day_of_week: DayOfWeek;
+  title: string;
+  duration_minutes: number;
+  exercises: WorkoutPlanExercise[];
 }

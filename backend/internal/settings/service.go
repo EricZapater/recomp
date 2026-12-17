@@ -32,6 +32,9 @@ type UpdateSettingsInput struct {
 	RemindersPausedUntil   *string         `json:"reminders_paused_until"`
 	ReminderConfig         json.RawMessage `json:"reminder_config"`
 	AIMode                 string          `json:"ai_mode"`
+	LeaderboardOptIn       bool            `json:"leaderboard_opt_in"`
+	LeaderboardAlias       *string         `json:"leaderboard_alias"`
+	NutritionistNotes      *string         `json:"nutritionist_notes"`
 }
 
 // UpdateIntegrationsInput updates encrypted API keys and credentials for Hevy & Garmin.
@@ -136,6 +139,9 @@ func (s *Service) UpdateSettings(ctx context.Context, userID string, in UpdateSe
 		RemindersPausedUntil:   in.RemindersPausedUntil,
 		ReminderConfig:         in.ReminderConfig,
 		AIMode:                 aiMode,
+		LeaderboardOptIn:       in.LeaderboardOptIn,
+		LeaderboardAlias:       in.LeaderboardAlias,
+		NutritionistNotes:      in.NutritionistNotes,
 	})
 	if err != nil {
 		return nil, err

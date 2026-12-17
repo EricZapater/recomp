@@ -46,6 +46,16 @@ func NewImagePart(mimeType string, data []byte) Part {
 	}
 }
 
+// NewFilePart builds a base64-encoded inlineData Part for documents such as PDF.
+func NewFilePart(mimeType string, data []byte) Part {
+	return Part{
+		InlineData: &InlineData{
+			MimeType: mimeType,
+			Data:     base64.StdEncoding.EncodeToString(data),
+		},
+	}
+}
+
 // ToolDeclaration represents a function tool formatted for the Gemini Interactions API.
 type ToolDeclaration struct {
 	Type        string          `json:"type"`
@@ -317,8 +327,12 @@ func (c *Client) GenerateStructuredJSON(
 	inputItems := make([]interactionInputItem, 0, len(userParts))
 	for _, p := range userParts {
 		if p.InlineData != nil {
+			itemType := "image"
+			if strings.EqualFold(strings.TrimSpace(p.InlineData.MimeType), "application/pdf") {
+				itemType = "document"
+			}
 			inputItems = append(inputItems, interactionInputItem{
-				Type:     "image",
+				Type:     itemType,
 				MimeType: p.InlineData.MimeType,
 				Data:     p.InlineData.Data,
 			})

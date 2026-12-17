@@ -1,7 +1,8 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { Download, Pencil, Plus, Trash2 } from 'lucide-react';
-import type { MealTemplate, MealType, TemplatePayload } from '../../types/api';
+import { Download, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
+import type { ApplyNutritionPlanResult, MealTemplate, MealType, TemplatePayload } from '../../types/api';
 import { MEAL_TYPE_LABELS, MEAL_TYPE_ORDER } from '../../utils/dates';
+import { NutritionPlanImportModal } from './NutritionPlanImportModal';
 
 interface MealTemplatesTabProps {
   templates: MealTemplate[];
@@ -10,6 +11,7 @@ interface MealTemplatesTabProps {
   onUpdateTemplate: (id: number, payload: TemplatePayload) => Promise<void>;
   onDeleteTemplate: (id: number) => Promise<void>;
   onImportDefaults: () => Promise<void>;
+  onPlanImported: (res: ApplyNutritionPlanResult) => Promise<void>;
 }
 
 export function MealTemplatesTab({
@@ -19,8 +21,10 @@ export function MealTemplatesTab({
   onUpdateTemplate,
   onDeleteTemplate,
   onImportDefaults,
+  onPlanImported,
 }: MealTemplatesTabProps) {
   const [showCreate, setShowCreate] = useState(false);
+  const [showAIImport, setShowAIImport] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [importing, setImporting] = useState(false);
 
@@ -108,20 +112,36 @@ export function MealTemplatesTab({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-slate-400">Menú modular editable. Prem + per registrar en 1 toc.</p>
-        <button
-          type="button"
-          onClick={() => {
-            resetForm();
-            setShowCreate((v) => !v);
-          }}
-          className="inline-flex min-h-[38px] items-center gap-1 rounded-xl bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
-        >
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Nova plantilla</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowAIImport(true)}
+            className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 text-xs font-semibold text-sky-300 hover:bg-sky-500/25"
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Importar pauta (IA)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              resetForm();
+              setShowCreate((v) => !v);
+            }}
+            className="inline-flex min-h-[38px] items-center gap-1 rounded-xl bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Nova plantilla</span>
+          </button>
+        </div>
       </div>
+
+      <NutritionPlanImportModal
+        open={showAIImport}
+        onClose={() => setShowAIImport(false)}
+        onApplied={onPlanImported}
+      />
 
       {showCreate && (
         <form onSubmit={(e) => void handleSave(e, false)} className="space-y-3 rounded-2xl border border-emerald-500/30 bg-slate-900/80 p-4">

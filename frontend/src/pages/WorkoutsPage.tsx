@@ -288,9 +288,14 @@ export function WorkoutsPage() {
       ) : tab === 'plan' ? (
         <WorkoutPlanTab
           plan={plan}
+          hevyConfigured={Boolean(integrations?.hevy_configured)}
           onUpsertDay={handleUpsertDay}
           onDeleteDay={handleDeleteDay}
           onImportDefaults={handleImportPlanDefaults}
+          onHevyImported={(updatedPlan) => {
+            setPlan(updatedPlan);
+            setFeedback({ type: 'ok', text: "Rutines d'Hevy importades al pla setmanal." });
+          }}
         />
       ) : tab === 'history' ? (
         <WorkoutHistoryTab

@@ -130,3 +130,28 @@ func (h *Handler) RedeemReward(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, res)
 }
+
+func (h *Handler) GetLeaderboard(c *gin.Context) {
+	userID := c.GetString("user_id")
+	res, err := h.service.GetLeaderboard(c.Request.Context(), userID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "No s'ha pogut carregar el rànquing RPG"})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *Handler) UpdateLeaderboardPrefs(c *gin.Context) {
+	var in LeaderboardPreferencesInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Preferències de rànquing no vàlides"})
+		return
+	}
+	userID := c.GetString("user_id")
+	res, err := h.service.UpdateLeaderboardPrefs(c.Request.Context(), userID, in)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "No s'han pogut desar les preferències del rànquing"})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}

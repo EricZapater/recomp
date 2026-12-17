@@ -44,6 +44,9 @@ export function SettingsPage() {
   const [initWeight, setInitWeight] = useState('');
   const [initBodyFat, setInitBodyFat] = useState('');
   const [goalSummary, setGoalSummary] = useState('');
+  const [nutritionistNotes, setNutritionistNotes] = useState('');
+  const [leaderboardOptIn, setLeaderboardOptIn] = useState(false);
+  const [leaderboardAlias, setLeaderboardAlias] = useState('');
   const [kcalTarget, setKcalTarget] = useState('2100');
   const [proteinTarget, setProteinTarget] = useState('180');
   const [carbsTarget, setCarbsTarget] = useState('185');
@@ -100,6 +103,9 @@ export function SettingsPage() {
     setInitWeight(s.initial_weight_kg != null ? String(s.initial_weight_kg) : '');
     setInitBodyFat(s.initial_body_fat_pct != null ? String(s.initial_body_fat_pct) : '');
     setGoalSummary(s.goal_summary ?? '');
+    setNutritionistNotes(s.nutritionist_notes ?? '');
+    setLeaderboardOptIn(Boolean(s.leaderboard_opt_in));
+    setLeaderboardAlias(s.leaderboard_alias ?? '');
     setKcalTarget(String(s.kcal_target));
     setProteinTarget(String(s.protein_g_target));
     setCarbsTarget(String(s.carbs_g_target));
@@ -178,6 +184,9 @@ export function SettingsPage() {
         initial_weight_kg: toOptionalNum(initWeight),
         initial_body_fat_pct: toOptionalNum(initBodyFat),
         goal_summary: goalSummary.trim() || null,
+        nutritionist_notes: nutritionistNotes.trim() || null,
+        leaderboard_opt_in: leaderboardOptIn,
+        leaderboard_alias: leaderboardAlias.trim() || null,
         milestones: settings.milestones,
         kcal_target: Number(kcalTarget),
         protein_g_target: Number(proteinTarget),
@@ -457,6 +466,44 @@ export function SettingsPage() {
             placeholder="Ex: Baixar a 95 kg mantenint massa muscular sense impacte de cursa"
             className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
           />
+        </div>
+
+        <div>
+          <label htmlFor="set-nutri-notes" className="mb-1 block text-xs text-slate-400">
+            Pautes i restriccions del nutricionista (context per al Coach IA)
+          </label>
+          <textarea
+            id="set-nutri-notes"
+            rows={3}
+            value={nutritionistNotes}
+            onChange={(e) => setNutritionistNotes(e.target.value)}
+            placeholder="Ex: Intolerància a la lactosa, sopar lleuger, 5g creatina al dia, evitar fregits..."
+            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+          />
+        </div>
+
+        <div className="grid gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3 sm:grid-cols-2 sm:items-end">
+          <label className="flex min-h-[40px] cursor-pointer items-center gap-2.5 text-xs text-slate-200">
+            <input
+              type="checkbox"
+              checked={leaderboardOptIn}
+              onChange={(e) => setLeaderboardOptIn(e.target.checked)}
+              className="h-4 w-4 accent-emerald-500"
+            />
+            <span>Participar al rànquing RPG (només XP, nivell i atributs)</span>
+          </label>
+          <div>
+            <label htmlFor="set-lb-alias" className="mb-1 block text-[11px] text-slate-400">Àlies al rànquing (opcional)</label>
+            <input
+              id="set-lb-alias"
+              type="text"
+              maxLength={60}
+              value={leaderboardAlias}
+              onChange={(e) => setLeaderboardAlias(e.target.value)}
+              placeholder="Si el deixes buit es mostra el teu nom"
+              className="min-h-[38px] w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 text-xs text-white"
+            />
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">

@@ -1,7 +1,10 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { Clock, Download, Dumbbell, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Clock, Download, Dumbbell, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { fetchHevyRoutines, importHevyRoutines } from '../../api/workouts';
 import type {
   DayOfWeek,
+  HevyRoutineSummary,
+  ImportHevyRoutineAssignment,
   SessionType,
   UpsertPlanDayPayload,
   WorkoutPlanDay,
@@ -35,14 +38,30 @@ function getTodayKey(): DayOfWeek {
 
 interface WorkoutPlanTabProps {
   plan: WorkoutPlanDay[];
+  hevyConfigured?: boolean;
   onUpsertDay: (day: DayOfWeek, payload: UpsertPlanDayPayload) => Promise<void>;
   onDeleteDay: (day: DayOfWeek) => Promise<void>;
   onImportDefaults: () => Promise<void>;
+  onHevyImported: (updatedPlan: WorkoutPlanDay[]) => void;
 }
 
-export function WorkoutPlanTab({ plan, onUpsertDay, onDeleteDay, onImportDefaults }: WorkoutPlanTabProps) {
+export function WorkoutPlanTab({
+  plan,
+  hevyConfigured = false,
+  onUpsertDay,
+  onDeleteDay,
+  onImportDefaults,
+  onHevyImported,
+}: WorkoutPlanTabProps) {
   const todayKey = getTodayKey();
   const [importing, setImporting] = useState(false);
+
+  const hevyDialogRef = useRef<HTMLDialogElement | null>(null);
+  const [hevyRoutines, setHevyRoutines] = useState<HevyRoutineSummary[]>([]);
+  const [hevyDayMap, setHevyDayMap] = useState<Record<string, DayOfWeek | ''>>({});
+  const [loadingHevy, setLoadingHevy] = useState(false);
+  const [importingHevy, setImportingHevy] = useState(false);
+  const [hevyError, setHevyError] = useState<string | null>(null);
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [editDay, setEditDay] = useState<DayOfWeek>('monday');
@@ -106,6 +125,57 @@ export function WorkoutPlanTab({ plan, onUpsertDay, onDeleteDay, onImportDefault
       await onImportDefaults();
     } finally {
       setImporting(false);
+    }
+  };
+
+  const openHevyImporter = async () => {
+    setHevyError(null);
+    setHevyRoutines([]);
+    setHevyDayMap({});
+    hevyDialogRef.current?.showModal();
+    setLoadingHevy(true);
+    try {
+      const list = await fetchHevyRoutines();
+      setHevyRoutines(list);
+      const initialMap: Record<string, DayOfWeek | ''> = {};
+      list.forEach((r, idx) => {
+        initialMap[r.id] = idx < 5 ? DAYS_ORDER[idx] : '';
+      });
+      setHevyDayMap(initialMap);
+    } catch (err) {
+      setHevyError(err instanceof Error ? err.message : "No s'han pogut obtenir les rutines d'Hevy");
+    } finally {
+      setLoadingHevy(false);
+    }
+  };
+
+  const handleImportHevySubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const assignments: ImportHevyRoutineAssignment[] = [];
+    for (const r of hevyRoutines) {
+      const day = hevyDayMap[r.id];
+      if (!day) continue;
+      assignments.push({
+        day_of_week: day,
+        title: r.title,
+        duration_minutes: r.duration_minutes,
+        exercises: r.exercises,
+      });
+    }
+    if (assignments.length === 0) {
+      setHevyError('Assigna almenys una rutina a un dia de la setmana.');
+      return;
+    }
+    setImportingHevy(true);
+    setHevyError(null);
+    try {
+      const updatedPlan = await importHevyRoutines(assignments);
+      onHevyImported(updatedPlan);
+      hevyDialogRef.current?.close();
+    } catch (err) {
+      setHevyError(err instanceof Error ? err.message : "Error important rutines d'Hevy");
+    } finally {
+      setImportingHevy(false);
     }
   };
 
@@ -198,6 +268,15 @@ export function WorkoutPlanTab({ plan, onUpsertDay, onDeleteDay, onImportDefault
             </button>
             <button
               type="button"
+              disabled={!hevyConfigured}
+              onClick={() => void openHevyImporter()}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-4 text-sm font-semibold text-sky-300 hover:bg-sky-500/25 disabled:opacity-40"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              <span>Importar d&apos;Hevy</span>
+            </button>
+            <button
+              type="button"
               onClick={() => openEditor(todayKey)}
               className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 text-sm font-medium text-slate-200 hover:bg-slate-800"
             >
@@ -216,19 +295,30 @@ export function WorkoutPlanTab({ plan, onUpsertDay, onDeleteDay, onImportDefault
           )}
 
           <section className="space-y-2.5">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Setmana completa</h2>
-              <button
-                type="button"
-                onClick={() => {
-                  const firstEmpty = DAYS_ORDER.find((d) => !planByDay.has(d)) ?? 'monday';
-                  openEditor(firstEmpty);
-                }}
-                className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-emerald-500/15 px-2.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Configurar dia</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!hevyConfigured}
+                  onClick={() => void openHevyImporter()}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-sky-500/40 bg-sky-500/15 px-2.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/25 disabled:opacity-40"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Importar d&apos;Hevy</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstEmpty = DAYS_ORDER.find((d) => !planByDay.has(d)) ?? 'monday';
+                    openEditor(firstEmpty);
+                  }}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-emerald-500/15 px-2.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Configurar dia</span>
+                </button>
+              </div>
             </div>
 
             <div className="space-y-3">
@@ -406,6 +496,90 @@ export function WorkoutPlanTab({ plan, onUpsertDay, onDeleteDay, onImportDefault
             </button>
           </div>
         </form>
+      </dialog>
+
+      <dialog
+        ref={hevyDialogRef}
+        className="m-auto w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-5 text-slate-100 backdrop:bg-black/75"
+      >
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h3 className="text-base font-semibold text-white">Importar rutines d&apos;Hevy</h3>
+          <button
+            type="button"
+            onClick={() => hevyDialogRef.current?.close()}
+            aria-label="Tancar"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {hevyError && (
+          <div role="alert" className="mb-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+            {hevyError}
+          </div>
+        )}
+
+        {loadingHevy ? (
+          <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-300">
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            <span>Carregant rutines des d&apos;Hevy...</span>
+          </div>
+        ) : hevyRoutines.length === 0 ? (
+          <p className="py-6 text-center text-xs text-slate-400">
+            No s&apos;han trobat rutines guardades al teu compte d&apos;Hevy.
+          </p>
+        ) : (
+          <form onSubmit={handleImportHevySubmit} className="space-y-3">
+            <p className="text-xs text-slate-400">
+              Assigna cada rutina d&apos;Hevy al dia de la setmana que vulguis al teu pla:
+            </p>
+            <div className="max-h-80 space-y-2.5 overflow-y-auto pr-1">
+              {hevyRoutines.map((r) => (
+                <div key={r.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-white">{r.title}</p>
+                    <p className="text-[11px] text-slate-400">
+                      {r.exercises.length} exercicis · ~{r.duration_minutes} min
+                    </p>
+                  </div>
+                  <select
+                    value={hevyDayMap[r.id] ?? ''}
+                    onChange={(e) =>
+                      setHevyDayMap((prev) => ({
+                        ...prev,
+                        [r.id]: e.target.value as DayOfWeek | '',
+                      }))
+                    }
+                    className="min-h-[38px] rounded-xl border border-slate-700 bg-slate-900 px-2.5 text-xs text-white"
+                  >
+                    <option value="">No importar</option>
+                    {DAYS_ORDER.map((d) => (
+                      <option key={d} value={d}>{DAY_LABELS[d]}</option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => hevyDialogRef.current?.close()}
+                className="min-h-[40px] rounded-xl border border-slate-700 px-3.5 text-sm text-slate-300"
+              >
+                Cancel·lar
+              </button>
+              <button
+                type="submit"
+                disabled={importingHevy}
+                className="min-h-[40px] rounded-xl bg-emerald-500 px-4 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+              >
+                {importingHevy ? 'Important...' : 'Importar dies seleccionats'}
+              </button>
+            </div>
+          </form>
+        )}
       </dialog>
     </div>
   );

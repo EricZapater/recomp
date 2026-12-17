@@ -254,3 +254,37 @@ type WeeklyProgressCounts struct {
 	SleepDays        int
 	LoggedMealDays   int
 }
+
+// LeaderboardPreferencesInput updates a user's opt-in and display alias for the RPG leaderboard.
+type LeaderboardPreferencesInput struct {
+	OptIn bool   `json:"opt_in"`
+	Alias string `json:"alias"`
+}
+
+// LeaderboardEntry represents one opted-in user on the Weekly League or Global leaderboard (zero sensitive health data).
+type LeaderboardEntry struct {
+	Rank           int    `json:"rank"`
+	UserID         string `json:"user_id"`
+	DisplayName    string `json:"display_name"`
+	IsCurrentUser  bool   `json:"is_current_user"`
+	Level          int    `json:"level"`
+	RankTitle      string `json:"rank_title"`
+	Archetype      string `json:"archetype"`
+	TotalXP        int    `json:"total_xp"`
+	WeeklyXP       int    `json:"weekly_xp"`
+	TrackingStreak int    `json:"tracking_streak"`
+	STR            int    `json:"str"`
+	END            int    `json:"end"`
+	VIT            int    `json:"vit"`
+	REC            int    `json:"rec"`
+	INT            int    `json:"int"`
+}
+
+// LeaderboardResponse bundles weekly and global leaderboards alongside the user's opt-in state.
+type LeaderboardResponse struct {
+	OptedIn   bool               `json:"opted_in"`
+	Alias     string             `json:"alias"`
+	WeekStart string             `json:"week_start"`
+	Weekly    []LeaderboardEntry `json:"weekly"`
+	Global    []LeaderboardEntry `json:"global"`
+}

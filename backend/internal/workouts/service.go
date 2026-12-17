@@ -308,3 +308,57 @@ func (s *Service) SyncConfiguredIntegrations(ctx context.Context, userID string,
 
 	return notes
 }
+
+// ImportRoutineAssignment maps one Hevy routine onto a target weekday of the user's workout plan.
+type ImportRoutineAssignment struct {
+	DayOfWeek       string                `json:"day_of_week"`
+	Title           string                `json:"title"`
+	DurationMinutes int                   `json:"duration_minutes"`
+	Exercises       []WorkoutPlanExercise `json:"exercises"`
+}
+
+func (s *Service) ListHevyRoutinesForUser(ctx context.Context, userID string) ([]HevyRoutineSummary, error) {
+	secrets, err := s.repo.GetIntegrationSecrets(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if secrets.HevyAPIKeyEnc == "" {
+		return nil, fmt.Errorf("clau API d'Hevy no configurada")
+	}
+	apiKey, err := s.cipher.Decrypt(secrets.HevyAPIKeyEnc)
+	if err != nil {
+		return nil, fmt.Errorf("error desxifrant clau Hevy: %w", err)
+	}
+
+	routines, err := s.hevyClient.FetchRoutines(ctx, apiKey)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]HevyRoutineSummary, 0, len(routines))
+	for _, r := range routines {
+		out = append(out, ConvertHevyRoutineToPlan(r))
+	}
+	return out, nil
+}
+
+func (s *Service) ImportHevyRoutinesToPlan(ctx context.Context, userID string, items []ImportRoutineAssignment) ([]WorkoutPlanDay, error) {
+	if len(items) == 0 {
+		return nil, fmt.Errorf("cal seleccionar almenys una rutina per importar")
+	}
+	defaultRIR := "2-3"
+	isActive := true
+	for _, item := range items {
+		if _, err := s.UpsertWorkoutPlanDay(ctx, userID, item.DayOfWeek, UpsertPlanDayInput{
+			Name:            item.Title,
+			SessionType:     "strength",
+			DurationMinutes: item.DurationMinutes,
+			DefaultRIR:      &defaultRIR,
+			Exercises:       item.Exercises,
+			IsActive:        &isActive,
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return s.ListWorkoutPlans(ctx, userID)
+}

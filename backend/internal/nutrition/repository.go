@@ -254,6 +254,73 @@ func (r *Repository) DeleteCarbEquivalent(ctx context.Context, userID string, id
 	return nil
 }
 
+func (r *Repository) DeleteAllTemplatesForUser(ctx context.Context, userID string) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM meal_templates WHERE user_id = $1::uuid`, userID)
+	return err
+}
+
+func (r *Repository) DeleteAllCarbEquivalentsForUser(ctx context.Context, userID string) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM carb_equivalents WHERE user_id = $1::uuid`, userID)
+	return err
+}
+
+func (r *Repository) ApplyPlanSettings(
+	ctx context.Context,
+	userID string,
+	updateTargets bool,
+	kcal, prot, carbs, fat int,
+	goalSummary string,
+	updateNotes bool,
+	nutritionistNotes string,
+) (bool, error) {
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO user_settings (user_id) VALUES ($1::uuid) ON CONFLICT (user_id) DO NOTHING`, userID); err != nil {
+		return false, err
+	}
+
+	updatedAny := false
+	if updateTargets && kcal >= 800 && kcal <= 8000 && prot >= 20 && carbs >= 0 && fat >= 10 {
+		if _, err := r.db.ExecContext(ctx, `
+			UPDATE user_settings
+			SET kcal_target = $2,
+			    protein_g_target = $3,
+			    carbs_g_target = $4,
+			    fat_g_target = $5,
+			    updated_at = NOW()
+			WHERE user_id = $1::uuid`,
+			userID, kcal, prot, carbs, fat,
+		); err != nil {
+			return false, err
+		}
+		updatedAny = true
+	}
+
+	if cleanGoal := strings.TrimSpace(goalSummary); updateTargets && cleanGoal != "" {
+		if _, err := r.db.ExecContext(ctx, `
+			UPDATE user_settings
+			SET goal_summary = $2, updated_at = NOW()
+			WHERE user_id = $1::uuid`,
+			userID, cleanGoal,
+		); err != nil {
+			return false, err
+		}
+		updatedAny = true
+	}
+
+	if cleanNotes := strings.TrimSpace(nutritionistNotes); updateNotes && cleanNotes != "" {
+		if _, err := r.db.ExecContext(ctx, `
+			UPDATE user_settings
+			SET nutritionist_notes = $2, updated_at = NOW()
+			WHERE user_id = $1::uuid`,
+			userID, cleanNotes,
+		); err != nil {
+			return false, err
+		}
+		updatedAny = true
+	}
+
+	return updatedAny, nil
+}
+
 func scanCarb(s scanner) (CarbEquivalent, error) {
 	var c CarbEquivalent
 	var rawG sql.NullInt64

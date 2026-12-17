@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -682,4 +683,102 @@ func (s *Service) RedeemReward(ctx context.Context, userID string, rewardID int6
 	})
 
 	return s.GetOverview(ctx, userID)
+}
+
+// GetLeaderboard returns Weekly League and Global RPG rankings for opted-in users.
+func (s *Service) GetLeaderboard(ctx context.Context, userID string) (*LeaderboardResponse, error) {
+	cfg, err := s.settingsRepo.GetSettings(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	loc := nutrition.LoadUserLocation(cfg.Timezone)
+	localNow := time.Now().In(loc)
+
+	if _, err := s.SettleUpToYesterday(ctx, userID, localNow); err != nil {
+		return nil, err
+	}
+
+	weekStartStr, _, _, _, err := nutrition.WeekBounds(localNow.Format("2006-01-02"), loc)
+	if err != nil {
+		return nil, err
+	}
+
+	optIn, alias, err := s.repo.GetUserLeaderboardPrefs(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	rawEntries, err := s.repo.ListOptedInLeaderboardRows(ctx, weekStartStr)
+	if err != nil {
+		return nil, err
+	}
+
+	enriched := make([]LeaderboardEntry, 0, len(rawEntries))
+	for _, entry := range rawEntries {
+		lp := LevelFromTotalXP(entry.TotalXP)
+		arch := ComputeArchetype(Profile{
+			STR: entry.STR,
+			END: entry.END,
+			VIT: entry.VIT,
+			REC: entry.REC,
+			INT: entry.INT,
+		})
+		entry.IsCurrentUser = entry.UserID == userID
+		entry.Level = lp.Level
+		entry.RankTitle = lp.Rank
+		entry.Archetype = arch.Name
+		enriched = append(enriched, entry)
+	}
+
+	weekly := make([]LeaderboardEntry, len(enriched))
+	copy(weekly, enriched)
+	sort.SliceStable(weekly, func(i, j int) bool {
+		if weekly[i].WeeklyXP != weekly[j].WeeklyXP {
+			return weekly[i].WeeklyXP > weekly[j].WeeklyXP
+		}
+		if weekly[i].TotalXP != weekly[j].TotalXP {
+			return weekly[i].TotalXP > weekly[j].TotalXP
+		}
+		if weekly[i].TrackingStreak != weekly[j].TrackingStreak {
+			return weekly[i].TrackingStreak > weekly[j].TrackingStreak
+		}
+		return weekly[i].DisplayName < weekly[j].DisplayName
+	})
+	for i := range weekly {
+		weekly[i].Rank = i + 1
+	}
+
+	global := make([]LeaderboardEntry, len(enriched))
+	copy(global, enriched)
+	sort.SliceStable(global, func(i, j int) bool {
+		if global[i].TotalXP != global[j].TotalXP {
+			return global[i].TotalXP > global[j].TotalXP
+		}
+		if global[i].TrackingStreak != global[j].TrackingStreak {
+			return global[i].TrackingStreak > global[j].TrackingStreak
+		}
+		if global[i].WeeklyXP != global[j].WeeklyXP {
+			return global[i].WeeklyXP > global[j].WeeklyXP
+		}
+		return global[i].DisplayName < global[j].DisplayName
+	})
+	for i := range global {
+		global[i].Rank = i + 1
+	}
+
+	return &LeaderboardResponse{
+		OptedIn:   optIn,
+		Alias:     alias,
+		WeekStart: weekStartStr,
+		Weekly:    weekly,
+		Global:    global,
+	}, nil
+}
+
+// UpdateLeaderboardPrefs persists opt-in & alias settings and returns the updated leaderboard.
+func (s *Service) UpdateLeaderboardPrefs(ctx context.Context, userID string, in LeaderboardPreferencesInput) (*LeaderboardResponse, error) {
+	if err := s.repo.UpdateUserLeaderboardPrefs(ctx, userID, in.OptIn, in.Alias); err != nil {
+		return nil, err
+	}
+	return s.GetLeaderboard(ctx, userID)
 }

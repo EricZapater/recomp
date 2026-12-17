@@ -1,6 +1,8 @@
 import { apiFetch } from './client';
 import type {
   AnalyzeMealResponse,
+  ApplyNutritionPlanPayload,
+  ApplyNutritionPlanResult,
   CarbEquivalent,
   CarbPayload,
   CreateMealPayload,
@@ -8,6 +10,7 @@ import type {
   Meal,
   MealTemplate,
   MealType,
+  ParseNutritionPlanResponse,
   RecentMeal,
   TemplatePayload,
   UpdateMealPayload,
@@ -101,5 +104,19 @@ export function updateMeal(id: number, payload: UpdateMealPayload): Promise<Meal
 export function deleteMeal(id: number): Promise<{ ok: boolean }> {
   return apiFetch(`/api/meals/${id}`, {
     method: 'DELETE',
+  });
+}
+
+export function parseNutritionPlan(formData: FormData): Promise<ParseNutritionPlanResponse> {
+  return apiFetch('/api/nutrition/import-plan/parse', {
+    method: 'POST',
+    body: formData,
+  });
+}
+
+export function applyNutritionPlan(payload: ApplyNutritionPlanPayload): Promise<ApplyNutritionPlanResult> {
+  return apiFetch('/api/nutrition/import-plan/apply', {
+    method: 'POST',
+    body: JSON.stringify(payload),
   });
 }

@@ -283,3 +283,59 @@ func (h *Handler) AnalyzeMeal(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, res)
 }
+
+func (h *Handler) ParseNutritionPlan(c *gin.Context) {
+	userID := c.GetString("user_id")
+	rawText := c.PostForm("text")
+
+	var files []UploadedPlanFile
+	if form, err := c.MultipartForm(); err == nil && form != nil {
+		for _, fh := range form.File["files"] {
+			if fh == nil {
+				continue
+			}
+			f, openErr := fh.Open()
+			if openErr != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "No s'ha pogut llegir un dels fitxers pujats"})
+				return
+			}
+			data, readErr := io.ReadAll(io.LimitReader(f, maxPlanPDFBytes+1))
+			f.Close()
+			if readErr != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "Error llegint fitxer pujat"})
+				return
+			}
+			files = append(files, UploadedPlanFile{
+				Filename: fh.Filename,
+				MimeType: fh.Header.Get("Content-Type"),
+				Data:     data,
+			})
+		}
+	}
+
+	res, err := h.service.ParseNutritionPlan(c.Request.Context(), userID, rawText, files)
+	if errors.Is(err, gemini.ErrNotConfigured) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *Handler) ApplyNutritionPlan(c *gin.Context) {
+	var in ApplyNutritionPlanInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Dades de pauta nutricional no vàlides"})
+		return
+	}
+	userID := c.GetString("user_id")
+	res, err := h.service.ApplyNutritionPlan(c.Request.Context(), userID, in)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}

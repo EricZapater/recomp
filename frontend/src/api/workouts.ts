@@ -2,6 +2,8 @@ import { apiFetch } from './client';
 import type {
   DailyActivity,
   DayOfWeek,
+  HevyRoutineSummary,
+  ImportHevyRoutineAssignment,
   SyncGarminResult,
   SyncHevyResult,
   UpsertPlanDayPayload,
@@ -59,4 +61,17 @@ export function deleteWorkoutPlanDay(day: DayOfWeek): Promise<{ ok: boolean }> {
   return apiFetch(`/api/workout-plan/${day}`, {
     method: 'DELETE',
   });
+}
+
+export async function fetchHevyRoutines(): Promise<HevyRoutineSummary[]> {
+  const res = await apiFetch<{ routines: HevyRoutineSummary[] }>('/api/workouts/hevy-routines');
+  return res.routines;
+}
+
+export async function importHevyRoutines(assignments: ImportHevyRoutineAssignment[]): Promise<WorkoutPlanDay[]> {
+  const res = await apiFetch<{ plan: WorkoutPlanDay[] }>('/api/workouts/hevy-routines/import', {
+    method: 'POST',
+    body: JSON.stringify({ assignments }),
+  });
+  return res.plan;
 }

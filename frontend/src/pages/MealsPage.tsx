@@ -21,6 +21,7 @@ import { CarbEquivalentsTab } from '../components/nutrition/CarbEquivalentsTab';
 import { MealsDiaryTab } from '../components/nutrition/MealsDiaryTab';
 import { MealTemplatesTab } from '../components/nutrition/MealTemplatesTab';
 import type {
+  ApplyNutritionPlanResult,
   CarbEquivalent,
   CarbPayload,
   CreateMealPayload,
@@ -167,6 +168,14 @@ export function MealsPage() {
     });
   };
 
+  const handleNutritionPlanImported = async (res: ApplyNutritionPlanResult) => {
+    await loadReferences();
+    setFeedback({
+      type: 'ok',
+      text: `Pauta aplicada: ${res.templates_inserted} plantilles i ${res.carbs_inserted} equivalències importades${res.settings_updated ? ' (objectius/pautes actualitzats)' : ''}.`,
+    });
+  };
+
   const remKcal = (settings?.kcal_target ?? 2100) - totals.kcal;
   const remProt = Math.round(((settings?.protein_g_target ?? 180) - totals.protein_g) * 10) / 10;
   const remCarbs = Math.round(((settings?.carbs_g_target ?? 185) - totals.carbs_g) * 10) / 10;
@@ -264,6 +273,7 @@ export function MealsPage() {
           onUpdateTemplate={handleUpdateTemplate}
           onDeleteTemplate={handleDeleteTemplate}
           onImportDefaults={handleImportNutritionDefaults}
+          onPlanImported={handleNutritionPlanImported}
         />
       ) : (
         <CarbEquivalentsTab

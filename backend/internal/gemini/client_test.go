@@ -344,3 +344,46 @@ func TestStreamInteractionStopsOnTerminalEventWithoutEOF(t *testing.T) {
 		t.Fatalf("unexpected text (thought text should be ignored): full=%q deltas=%v", res.FullText, deltas)
 	}
 }
+
+func TestGenerateStructuredJSONDocumentPDF(t *testing.T) {
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body, _ := io.ReadAll(r.Body)
+			var req map[string]any
+			if err := json.Unmarshal(body, &req); err != nil {
+				t.Fatalf("invalid request JSON: %v", err)
+			}
+			inputs := req["input"].([]any)
+			if len(inputs) != 2 {
+				t.Fatalf("expected 2 input items, got %d", len(inputs))
+			}
+			docItem := inputs[1].(map[string]any)
+			if docItem["type"] != "document" || docItem["mime_type"] != "application/pdf" {
+				t.Fatalf("expected document input with application/pdf, got %+v", docItem)
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body: io.NopCloser(strings.NewReader(`{
+					"status":"completed",
+					"outputs":[{"type":"text","text":"{\"kcal_target\":2100}"}]
+				}`)),
+			}, nil
+		}),
+	}
+
+	client := NewClientWithHTTPClient("secret-key", "https://gemini.test", httpClient)
+	out, err := client.GenerateStructuredJSON(
+		context.Background(),
+		"gemini-3.5-flash-lite",
+		"sys",
+		[]Part{NewTextPart("extreu"), NewFilePart("application/pdf", []byte("%PDF-1.4"))},
+		json.RawMessage(`{"type":"OBJECT"}`),
+	)
+	if err != nil {
+		t.Fatalf("GenerateStructuredJSON failed: %v", err)
+	}
+	if string(out) != `{"kcal_target":2100}` {
+		t.Fatalf("unexpected output: %s", string(out))
+	}
+}

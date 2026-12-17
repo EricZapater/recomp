@@ -160,6 +160,8 @@ func main() {
 			protected.GET("/dashboard", dashboardHandler.GetDashboard)
 
 			protected.GET("/gamification", gamificationHandler.GetOverview)
+			protected.GET("/gamification/leaderboard", gamificationHandler.GetLeaderboard)
+			protected.PUT("/gamification/leaderboard/preferences", gamificationHandler.UpdateLeaderboardPrefs)
 			protected.POST("/gamification/recalculate", gamificationHandler.Recalculate)
 			protected.POST("/gamification/flex-day", gamificationHandler.ActivateFlexDay)
 			protected.POST("/gamification/rewards", gamificationHandler.CreateReward)
@@ -180,6 +182,8 @@ func main() {
 			protected.GET("/meals", nutritionHandler.ListMeals)
 			protected.GET("/meals/recent", nutritionHandler.ListRecentMeals)
 			protected.POST("/meals/analyze", nutritionHandler.AnalyzeMeal)
+			protected.POST("/nutrition/import-plan/parse", nutritionHandler.ParseNutritionPlan)
+			protected.POST("/nutrition/import-plan/apply", nutritionHandler.ApplyNutritionPlan)
 			protected.POST("/meals", nutritionHandler.CreateMeal)
 			protected.PATCH("/meals/:id", nutritionHandler.UpdateMeal)
 			protected.DELETE("/meals/:id", nutritionHandler.DeleteMeal)
@@ -200,6 +204,8 @@ func main() {
 			protected.GET("/workout-plan", workoutsHandler.ListWorkoutPlans)
 			protected.PUT("/workout-plan/:day", workoutsHandler.UpsertWorkoutPlanDay)
 			protected.DELETE("/workout-plan/:day", workoutsHandler.DeleteWorkoutPlanDay)
+			protected.GET("/workouts/hevy-routines", workoutsHandler.ListHevyRoutines)
+			protected.POST("/workouts/hevy-routines/import", workoutsHandler.ImportHevyRoutines)
 
 			protected.GET("/chat/sessions", chatHandler.ListSessions)
 			protected.POST("/chat/sessions", chatHandler.CreateSession)

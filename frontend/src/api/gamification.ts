@@ -1,8 +1,24 @@
 import { apiFetch } from './client';
-import type { GamificationOverview, Reward, RewardPayload } from '../types/api';
+import type {
+  GamificationOverview,
+  LeaderboardResponse,
+  Reward,
+  RewardPayload,
+} from '../types/api';
 
 export function fetchGamificationOverview(): Promise<GamificationOverview> {
   return apiFetch('/api/gamification');
+}
+
+export function fetchLeaderboard(): Promise<LeaderboardResponse> {
+  return apiFetch('/api/gamification/leaderboard');
+}
+
+export function updateLeaderboardPrefs(optIn: boolean, alias: string): Promise<LeaderboardResponse> {
+  return apiFetch('/api/gamification/leaderboard/preferences', {
+    method: 'PUT',
+    body: JSON.stringify({ opt_in: optIn, alias }),
+  });
 }
 
 export function recalculateGamification(): Promise<GamificationOverview> {

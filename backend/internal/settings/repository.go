@@ -44,6 +44,9 @@ type UserSettings struct {
 	ReminderConfig         json.RawMessage       `json:"reminder_config"`
 	AIMode                 string                `json:"ai_mode"`
 	AIProvidersAvailable   *AIProvidersAvailable `json:"ai_providers_available,omitempty"`
+	LeaderboardOptIn       bool                  `json:"leaderboard_opt_in"`
+	LeaderboardAlias       *string               `json:"leaderboard_alias"`
+	NutritionistNotes      *string               `json:"nutritionist_notes"`
 	UpdatedAt              time.Time             `json:"updated_at"`
 }
 
@@ -76,7 +79,7 @@ func (r *Repository) GetSettings(ctx context.Context, userID string) (*UserSetti
 	}
 
 	var s UserSettings
-	var sex, goalSummary, pausedUntil sql.NullString
+	var sex, goalSummary, pausedUntil, lbAlias, nutriNotes sql.NullString
 	var age, height sql.NullInt64
 	var initWeight, initFat sql.NullFloat64
 	var milestonesRaw, reminderConfigRaw []byte
@@ -86,7 +89,7 @@ func (r *Repository) GetSettings(ctx context.Context, userID string) (*UserSetti
 		       goal_summary, milestones, kcal_target, protein_g_target, carbs_g_target,
 		       fat_g_target, steps_target, strength_sessions_target, timezone,
 		       reminders_enabled, TO_CHAR(reminders_paused_until, 'YYYY-MM-DD'),
-		       reminder_config, ai_mode, updated_at
+		       reminder_config, ai_mode, leaderboard_opt_in, leaderboard_alias, nutritionist_notes, updated_at
 		FROM user_settings
 		WHERE user_id = $1`,
 		userID,
@@ -94,7 +97,8 @@ func (r *Repository) GetSettings(ctx context.Context, userID string) (*UserSetti
 		&s.UserID, &sex, &age, &height, &initWeight, &initFat,
 		&goalSummary, &milestonesRaw, &s.KcalTarget, &s.ProteinGTarget, &s.CarbsGTarget,
 		&s.FatGTarget, &s.StepsTarget, &s.StrengthSessionsTarget, &s.Timezone,
-		&s.RemindersEnabled, &pausedUntil, &reminderConfigRaw, &s.AIMode, &s.UpdatedAt,
+		&s.RemindersEnabled, &pausedUntil, &reminderConfigRaw, &s.AIMode,
+		&s.LeaderboardOptIn, &lbAlias, &nutriNotes, &s.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -122,6 +126,12 @@ func (r *Repository) GetSettings(ctx context.Context, userID string) (*UserSetti
 	}
 	if pausedUntil.Valid {
 		s.RemindersPausedUntil = &pausedUntil.String
+	}
+	if lbAlias.Valid {
+		s.LeaderboardAlias = &lbAlias.String
+	}
+	if nutriNotes.Valid {
+		s.NutritionistNotes = &nutriNotes.String
 	}
 	s.Milestones = []Milestone{}
 	if len(milestonesRaw) > 0 {
@@ -156,12 +166,14 @@ func (r *Repository) UpsertSettings(ctx context.Context, s *UserSettings) (*User
 			user_id, sex, age, height_cm, initial_weight_kg, initial_body_fat_pct,
 			goal_summary, milestones, kcal_target, protein_g_target, carbs_g_target,
 			fat_g_target, steps_target, strength_sessions_target, timezone,
-			reminders_enabled, reminders_paused_until, reminder_config, ai_mode, updated_at
+			reminders_enabled, reminders_paused_until, reminder_config, ai_mode,
+			leaderboard_opt_in, leaderboard_alias, nutritionist_notes, updated_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8, $9, $10, $11,
 			$12, $13, $14, $15,
-			$16, NULLIF($17, '')::date, $18, $19, NOW()
+			$16, NULLIF($17, '')::date, $18, $19,
+			$20, NULLIF(LEFT(TRIM(COALESCE($21, '')), 60), ''), NULLIF(TRIM(COALESCE($22, '')), ''), NOW()
 		)
 		ON CONFLICT (user_id) DO UPDATE SET
 			sex = EXCLUDED.sex,
@@ -182,11 +194,15 @@ func (r *Repository) UpsertSettings(ctx context.Context, s *UserSettings) (*User
 			reminders_paused_until = EXCLUDED.reminders_paused_until,
 			reminder_config = EXCLUDED.reminder_config,
 			ai_mode = EXCLUDED.ai_mode,
+			leaderboard_opt_in = EXCLUDED.leaderboard_opt_in,
+			leaderboard_alias = EXCLUDED.leaderboard_alias,
+			nutritionist_notes = EXCLUDED.nutritionist_notes,
 			updated_at = NOW()`,
 		s.UserID, s.Sex, s.Age, s.HeightCM, s.InitialWeightKG, s.InitialBodyFatPct,
 		s.GoalSummary, milestonesJSON, s.KcalTarget, s.ProteinGTarget, s.CarbsGTarget,
 		s.FatGTarget, s.StepsTarget, s.StrengthSessionsTarget, s.Timezone,
 		s.RemindersEnabled, nullableDateString(s.RemindersPausedUntil), reminderConfig, aiMode,
+		s.LeaderboardOptIn, s.LeaderboardAlias, s.NutritionistNotes,
 	)
 	if err != nil {
 		return nil, err
