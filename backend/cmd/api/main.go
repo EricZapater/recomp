@@ -18,6 +18,7 @@ import (
 	"recomp/backend/internal/crypto"
 	"recomp/backend/internal/dashboard"
 	"recomp/backend/internal/db"
+	"recomp/backend/internal/gamification"
 	"recomp/backend/internal/gemini"
 	"recomp/backend/internal/media"
 	"recomp/backend/internal/nutrition"
@@ -98,8 +99,10 @@ func main() {
 		log.Fatalf("Error inicialitzant servei Web Push: %v", err)
 	}
 	pushHandler := webpush.NewHandler(pushSvc, pushRepo)
+	gamificationService := gamification.NewService(conn, settingsRepo)
+	gamificationHandler := gamification.NewHandler(gamificationService)
 	remindersSvc := reminders.NewService(conn, pushSvc, pushRepo)
-	remindersSvc.ConfigureMorningBriefing(workoutsService, chatService)
+	remindersSvc.ConfigureMorningBriefing(workoutsService, chatService, gamificationService)
 	chatHandler.SetMorningBriefingTrigger(remindersSvc.TriggerMorningBriefingNow)
 
 	schedCtx, schedCancel := context.WithCancel(ctx)
@@ -155,6 +158,14 @@ func main() {
 			protected.PUT("/integrations", settingsHandler.UpdateIntegrations)
 
 			protected.GET("/dashboard", dashboardHandler.GetDashboard)
+
+			protected.GET("/gamification", gamificationHandler.GetOverview)
+			protected.POST("/gamification/recalculate", gamificationHandler.Recalculate)
+			protected.POST("/gamification/flex-day", gamificationHandler.ActivateFlexDay)
+			protected.POST("/gamification/rewards", gamificationHandler.CreateReward)
+			protected.PUT("/gamification/rewards/:id", gamificationHandler.UpdateReward)
+			protected.DELETE("/gamification/rewards/:id", gamificationHandler.DeleteReward)
+			protected.POST("/gamification/rewards/:id/redeem", gamificationHandler.RedeemReward)
 
 			protected.GET("/meal-templates", nutritionHandler.ListTemplates)
 			protected.POST("/meal-templates", nutritionHandler.CreateTemplate)

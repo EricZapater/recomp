@@ -487,3 +487,152 @@ export interface ChatMessage {
   tool_calls?: ChatToolCall[];
   created_at: string;
 }
+
+export interface GamificationProfile {
+  user_id: string;
+  total_xp: number;
+  level: number;
+  rc_balance: number;
+  shields: number;
+  str: number;
+  end: number;
+  vit: number;
+  rec: number;
+  int: number;
+  tracking_streak: number;
+  best_tracking_streak: number;
+  last_settled_date: string | null;
+  updated_at: string;
+}
+
+export interface LevelProgress {
+  level: number;
+  rank: string;
+  current_level_xp: number;
+  next_level_xp: number;
+  progress_pct: number;
+  total_xp: number;
+}
+
+export interface ArchetypeInfo {
+  code: string;
+  name: string;
+  description: string;
+  hybrid_bonus: boolean;
+}
+
+export interface BottleneckInfo {
+  stat: 'str' | 'end' | 'vit' | 'rec' | 'int';
+  label: string;
+  score: number;
+  hint: string;
+}
+
+export interface WeeklyMission {
+  id: number;
+  user_id: string;
+  week_start: string;
+  code: string;
+  category: string;
+  title: string;
+  description: string;
+  target_value: number;
+  current_value: number;
+  reward_xp: number;
+  reward_rc: number;
+  stat_bonus: number;
+  completed_at: string | null;
+}
+
+export interface AchievementView {
+  code: string;
+  category: string;
+  title: string;
+  description: string;
+  icon: string;
+  reward_xp: number;
+  reward_rc: number;
+  unlocked: boolean;
+  unlocked_at: string | null;
+}
+
+export interface Reward {
+  id: number;
+  user_id: string;
+  title: string;
+  description: string;
+  cost_rc: number;
+  grants_flex_day: boolean;
+  icon: string;
+  is_active: boolean;
+  times_redeemed: number;
+  last_redeemed_at: string | null;
+  created_at: string;
+}
+
+export interface RewardPayload {
+  title: string;
+  description: string;
+  cost_rc: number;
+  grants_flex_day: boolean;
+  icon?: string;
+}
+
+export interface LedgerEntry {
+  id: number;
+  user_id: string;
+  event_date: string;
+  event_key: string;
+  category: string;
+  title: string;
+  description: string;
+  xp_delta: number;
+  rc_delta: number;
+  str_delta: number;
+  end_delta: number;
+  vit_delta: number;
+  rec_delta: number;
+  int_delta: number;
+  created_at: string;
+}
+
+export interface DayEventPreview {
+  key_suffix: string;
+  category: string;
+  title: string;
+  description: string;
+  xp_delta: number;
+  rc_delta: number;
+  str_delta: number;
+  end_delta: number;
+  vit_delta: number;
+  rec_delta: number;
+  int_delta: number;
+}
+
+export interface TodayPreview {
+  date: string;
+  xp_delta: number;
+  rc_delta: number;
+  str_delta: number;
+  end_delta: number;
+  vit_delta: number;
+  rec_delta: number;
+  int_delta: number;
+  is_flex_day: boolean;
+  is_paused: boolean;
+  events: DayEventPreview[];
+}
+
+export interface GamificationOverview {
+  profile: GamificationProfile;
+  level_progress: LevelProgress;
+  archetype: ArchetypeInfo;
+  bottleneck: BottleneckInfo;
+  missions: WeeklyMission[];
+  achievements: AchievementView[];
+  rewards: Reward[];
+  ledger: LedgerEntry[];
+  today_preview: TodayPreview;
+  flex_day_today: boolean;
+}

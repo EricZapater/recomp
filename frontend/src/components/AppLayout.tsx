@@ -7,6 +7,7 @@ import {
   Home,
   Settings,
   Shield,
+  Trophy,
   Utensils,
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
@@ -43,6 +44,19 @@ export function AppLayout({ children }: AppLayoutProps) {
           </Link>
 
           <div className="flex items-center gap-2">
+            <NavLink
+              to="/rpg"
+              className={({ isActive }) =>
+                `inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                  isActive
+                    ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
+                    : 'bg-slate-900 text-amber-300 hover:bg-slate-800'
+                }`
+              }
+            >
+              <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>RPG</span>
+            </NavLink>
             {isMaster && (
               <NavLink
                 to="/admin/users"

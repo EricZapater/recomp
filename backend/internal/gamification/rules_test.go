@@ -1,0 +1,145 @@
+package gamification
+
+import "testing"
+
+func hasEvent(events []DayEvent, suffix string) bool {
+	for _, ev := range events {
+		if ev.KeySuffix == suffix {
+			return true
+		}
+	}
+	return false
+}
+
+func TestLevelCurveAndRanks(t *testing.T) {
+	l1 := LevelFromTotalXP(0)
+	if l1.Level != 1 || l1.Rank != "Iniciat" || l1.NextLevelXP != 100 || l1.ProgressPct != 0 {
+		t.Fatalf("unexpected level 1: %+v", l1)
+	}
+
+	l2 := LevelFromTotalXP(100)
+	if l2.Level != 2 || l2.CurrentLevelXP != 0 || l2.NextLevelXP != 140 {
+		t.Fatalf("unexpected level 2 at 100 XP: %+v", l2)
+	}
+
+	l3 := LevelFromTotalXP(240) // 100 + 140
+	if l3.Level != 3 || l3.Rank != "Constant" {
+		t.Fatalf("unexpected level 3 at 240 XP: %+v", l3)
+	}
+
+	if got := RankForLevel(25); got != "Mestre Recomp" {
+		t.Fatalf("expected Mestre Recomp at level 25, got %s", got)
+	}
+}
+
+func TestEvaluateDayHonestTrackingAndOvereat(t *testing.T) {
+	targets := TargetsInput{KcalTarget: 2100, ProteinGTarget: 180, StepsTarget: 7500, StrengthSessionsTarget: 4}
+	sleep := 455
+
+	day := DayData{
+		Date:               "2026-12-16",
+		MealsCount:         3,
+		ConsumedKcal:       2900, // >130% -> VIT -5
+		ConsumedProteinG:   170,  // >=90% -> VIT +3
+		StrengthWorkouts:   1,
+		MaxSessionVolumeKG: 8200,
+		PriorMaxVolumeKG:   7800,
+		PlannedSessionType: "strength",
+		Steps:              9800, // >= 1.25 * 7500 (9375)
+		SleepMinutes:       &sleep,
+		HasWeighIn:         true,
+	}
+
+	events := EvaluateDay(day, targets, true)
+
+	// Honest tracking ALWAYS rewards INT even with high calorie surplus
+	if !hasEvent(events, "honest_meals") {
+		t.Fatalf("expected honest_meals INT reward even when overeating")
+	}
+	if !hasEvent(events, "kcal_over_high") {
+		t.Fatalf("expected kcal_over_high VIT penalty")
+	}
+	if !hasEvent(events, "strength_done") || !hasEvent(events, "volume_pr") {
+		t.Fatalf("expected strength_done and volume_pr events")
+	}
+	if !hasEvent(events, "steps_target") || !hasEvent(events, "steps_bonus") {
+		t.Fatalf("expected steps_target and steps_bonus events")
+	}
+	if !hasEvent(events, "sleep_good") || !hasEvent(events, "sleep_optimal") {
+		t.Fatalf("expected sleep_good and sleep_optimal events")
+	}
+	if !hasEvent(events, "hybrid_bonus") {
+		t.Fatalf("expected hybrid_bonus +15%% XP event")
+	}
+
+	var totalINT, totalVIT int
+	for _, ev := range events {
+		totalINT += ev.INTDelta
+		totalVIT += ev.VITDelta
+	}
+	if totalINT <= 0 {
+		t.Fatalf("expected positive INT delta, got %d", totalINT)
+	}
+	if totalVIT != -2 { // -5 kcal_over_high + 3 protein_target
+		t.Fatalf("expected VIT delta -2, got %d", totalVIT)
+	}
+}
+
+func TestEvaluateDayFlexAndPausedModes(t *testing.T) {
+	targets := TargetsInput{KcalTarget: 2100, ProteinGTarget: 180, StepsTarget: 7500}
+
+	flexDay := DayData{
+		Date:               "2026-12-16",
+		MealsCount:         2,
+		ConsumedKcal:       3100,
+		ConsumedProteinG:   90, // <70%
+		PlannedSessionType: "strength",
+		Steps:              2000, // <60%
+		IsFlexDay:          true,
+	}
+	flexEvents := EvaluateDay(flexDay, targets, false)
+	if !hasEvent(flexEvents, "flex_protected") {
+		t.Fatalf("expected flex_protected note on flex day")
+	}
+	for _, ev := range flexEvents {
+		if ev.VITDelta < 0 || ev.STRDelta < 0 || ev.ENDDelta < 0 {
+			t.Fatalf("did not expect negative stat delta on flex day, got %+v", ev)
+		}
+	}
+
+	pausedDay := flexDay
+	pausedDay.IsPaused = true
+	if evs := EvaluateDay(pausedDay, targets, false); len(evs) != 0 {
+		t.Fatalf("expected zero events when paused, got %+v", evs)
+	}
+}
+
+func TestArchetypeBottleneckAndWeeklyMissionSelection(t *testing.T) {
+	p := Profile{STR: 72, END: 44, VIT: 38, REC: 51, INT: 80}
+
+	arch := ComputeArchetype(p)
+	if arch.Code != "data_strategist" || arch.HybridBonus {
+		t.Fatalf("unexpected archetype: %+v", arch)
+	}
+
+	bn := ComputeBottleneck(p)
+	if bn.Stat != "vit" || bn.Score != 38 {
+		t.Fatalf("expected vit bottleneck (38), got %+v", bn)
+	}
+
+	missions := SelectWeeklyMissions(p, 4)
+	if len(missions) != 3 {
+		t.Fatalf("expected 3 weekly missions, got %d", len(missions))
+	}
+	// Weakest stats are VIT (38), END (44), REC (51)
+	if missions[0].Category != "vit" || missions[1].Category != "end" || missions[2].Category != "rec" {
+		t.Fatalf("expected missions ordered by weakest stats [vit end rec], got [%s %s %s]",
+			missions[0].Category, missions[1].Category, missions[2].Category)
+	}
+
+	hybrid := Profile{STR: 75, END: 71, VIT: 70, REC: 74, INT: 82}
+	hArch := ComputeArchetype(hybrid)
+	if hArch.Code != "hybrid_athlete" || !hArch.HybridBonus {
+		t.Fatalf("expected hybrid_athlete with HybridBonus=true, got %+v", hArch)
+	}
+}

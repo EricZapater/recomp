@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"recomp/backend/internal/chat"
+	"recomp/backend/internal/gamification"
 	"recomp/backend/internal/webpush"
 	"recomp/backend/internal/workouts"
 )
@@ -190,11 +191,12 @@ type candidateUser struct {
 
 // Service evaluates multi-user notification schedules and dispatches Web Push reminders.
 type Service struct {
-	db          *sql.DB
-	pushSvc     *webpush.Service
-	pushRepo    *webpush.Repository
-	workoutsSvc *workouts.Service
-	chatSvc     *chat.Service
+	db              *sql.DB
+	pushSvc         *webpush.Service
+	pushRepo        *webpush.Repository
+	workoutsSvc     *workouts.Service
+	chatSvc         *chat.Service
+	gamificationSvc *gamification.Service
 }
 
 // NewService creates a reminders Service.
@@ -206,10 +208,15 @@ func NewService(db *sql.DB, pushSvc *webpush.Service, pushRepo *webpush.Reposito
 	}
 }
 
-// ConfigureMorningBriefing wires workouts and chat services needed for daily automated Coach briefings.
-func (s *Service) ConfigureMorningBriefing(workoutsSvc *workouts.Service, chatSvc *chat.Service) {
+// ConfigureMorningBriefing wires workouts, chat, and gamification services needed for daily automated Coach briefings.
+func (s *Service) ConfigureMorningBriefing(
+	workoutsSvc *workouts.Service,
+	chatSvc *chat.Service,
+	gamificationSvc *gamification.Service,
+) {
 	s.workoutsSvc = workoutsSvc
 	s.chatSvc = chatSvc
+	s.gamificationSvc = gamificationSvc
 }
 
 func loadUserLoc(tz string) *time.Location {
@@ -275,15 +282,36 @@ func (s *Service) executeMorningBriefing(
 		syncNotes = s.workoutsSvc.SyncConfiguredIntegrations(ctx, userID, 3)
 	}
 
-	res, err := s.chatSvc.GenerateMorningBriefing(ctx, userID, localNow, syncNotes)
+	var gamSummary *gamification.DaySettlementSummary
+	if s.gamificationSvc != nil {
+		var gamErr error
+		gamSummary, gamErr = s.gamificationSvc.SettleUpToYesterday(ctx, userID, localNow)
+		if gamErr != nil {
+			log.Printf("morning_briefing: error liquidant RPG per usuari %s: %v", userID, gamErr)
+		}
+	}
+
+	res, err := s.chatSvc.GenerateMorningBriefing(ctx, userID, localNow, syncNotes, gamSummary)
 	if err != nil {
 		return nil, err
 	}
 
 	if sendPush && s.pushSvc != nil && res.Session != nil {
+		title := fmt.Sprintf("Bon dia! Resum del %02d/%02d al Coach", localNow.Day(), int(localNow.Month()))
+		body := "Ja tens la foto d'ahir, els teus objectius i el pla d'avui en un fil nou."
+		if gamSummary != nil {
+			if gamSummary.LeveledUpTo != nil {
+				title = fmt.Sprintf("Nivell %d assolit! Resum del %02d/%02d", *gamSummary.LeveledUpTo, localNow.Day(), int(localNow.Month()))
+				body = fmt.Sprintf("Enhorabona (%s)! Ahir +%d XP. Obre el Coach per veure el resum i el pla d'avui.", gamSummary.LevelProgress.Rank, gamSummary.YesterdayXP)
+			} else if len(gamSummary.NewAchievements) > 0 {
+				body = fmt.Sprintf("Trofeu nou: %s! Ahir %+d XP. Obre el resum i el pla d'avui.", gamSummary.NewAchievements[0], gamSummary.YesterdayXP)
+			} else if gamSummary.YesterdayXP > 0 {
+				body = fmt.Sprintf("Ahir +%d XP (Nivell %d). Ja tens la foto d'ahir i el pla d'avui al Coach.", gamSummary.YesterdayXP, gamSummary.LevelProgress.Level)
+			}
+		}
 		payload := webpush.PushPayload{
-			Title: fmt.Sprintf("Bon dia! Resum del %02d/%02d al Coach", localNow.Day(), int(localNow.Month())),
-			Body:  "Ja tens la foto d'ahir, els teus objectius i el pla d'avui en un fil nou.",
+			Title: title,
+			Body:  body,
 			URL:   fmt.Sprintf("/coach?session=%s", res.Session.ID),
 			Tag:   "recomp-morning-briefing",
 		}

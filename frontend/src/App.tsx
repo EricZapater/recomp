@@ -4,6 +4,7 @@ import { AppLayout } from './components/AppLayout';
 import { AdminUsersPage } from './pages/AdminUsersPage';
 import { CoachPage } from './pages/CoachPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { GamificationPage } from './pages/GamificationPage';
 import { LoginPage } from './pages/LoginPage';
 import { MealsPage } from './pages/MealsPage';
 import { ProgressPage } from './pages/ProgressPage';
@@ -46,6 +47,7 @@ export function App() {
           <Route path="/plan" element={<Navigate to="/workouts" replace />} />
           <Route path="/progress" element={<ProgressPage />} />
           <Route path="/body" element={<Navigate to="/progress" replace />} />
+          <Route path="/rpg" element={<GamificationPage />} />
           <Route path="/coach" element={<CoachPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route

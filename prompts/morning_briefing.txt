@@ -23,5 +23,8 @@ Estructura obligatòria en 3 blocs breus:
    - Objectius diaris d'avui (kcal, proteïna, hidrats, greixos i passos).
    - 1–2 ajustos pràctics i concrets basats en com va anar ahir (per exemple, ajustar proteïna/calories o compensar passos).
    - Recordatori breu si `scheduled_checks` indica que avui toca pesatge en dejú (`is_weigh_in_day`) o control visual/fotos (`is_progress_photo_day`).
+4. **Estat RPG** *(només si `gamification` apareix al JSON)*:
+   - Resum en 2–3 línies: punts d'ahir (`yesterday_xp`, canvis d'atributs STR/END/VIT/REC/INT), Nivell/Rang/Arquetip actual, l'atribut coll d'ampolla a reforçar i progrés de les missions setmanals.
+   - Si hi ha `leveled_up_to`, `new_achievements` o `new_completed_missions`, celebra-ho breument!
 
 Acaba amb 1 línia curta convidant l'usuari a respondre en aquest fil si vol ajustar els àpats o l'entrenament d'avui.

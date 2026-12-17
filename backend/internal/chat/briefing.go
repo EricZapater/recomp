@@ -34,6 +34,7 @@ func (s *Service) GenerateMorningBriefing(
 	userID string,
 	localNow time.Time,
 	syncNotes []string,
+	gamificationSummary any,
 ) (*MorningBriefingResult, error) {
 	if s.aiRouter == nil {
 		return nil, gemini.ErrNotConfigured
@@ -168,6 +169,9 @@ func (s *Service) GenerateMorningBriefing(
 		"today":          todayData,
 		"body_progress":  bodyProgress,
 		"sync_notes":     syncNotes,
+	}
+	if gamificationSummary != nil {
+		snapshot["gamification"] = gamificationSummary
 	}
 
 	promptRaw, err := os.ReadFile(filepath.Join(s.assetsDir, "prompts", "morning_briefing.txt"))

@@ -4,17 +4,21 @@ import {
   ArrowRight,
   CalendarDays,
   Cloud,
+  Coins,
   Database,
   Dumbbell,
+  Flame,
   Footprints,
   HardDrive,
   Plus,
+  Trophy,
   Utensils,
 } from 'lucide-react';
 import { fetchDashboard } from '../api/dashboard';
+import { fetchGamificationOverview } from '../api/gamification';
 import { DateNavigator } from '../components/DateNavigator';
 import { useAuthStore } from '../store/authStore';
-import type { DashboardData } from '../types/api';
+import type { DashboardData, GamificationOverview } from '../types/api';
 import { getTodayLocalISO, MEAL_TYPE_LABELS, toLocalTimeHHMM } from '../utils/dates';
 
 interface ProgressBarProps {
@@ -58,6 +62,7 @@ export function DashboardPage() {
   const selectedDate = searchParams.get('date') || getTodayLocalISO();
 
   const [data, setData] = useState<DashboardData | null>(null);
+  const [rpg, setRpg] = useState<GamificationOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -83,6 +88,20 @@ export function DashboardPage() {
       active = false;
     };
   }, [selectedDate]);
+
+  useEffect(() => {
+    let active = true;
+    fetchGamificationOverview()
+      .then((res) => {
+        if (active) setRpg(res);
+      })
+      .catch(() => {
+        // RPG widget optional if offline
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <div className="space-y-4">
@@ -212,6 +231,73 @@ export function DashboardPage() {
               </div>
             </div>
           </section>
+
+          {/* Targeta compacta RPG */}
+          {rpg && (
+            <section className="space-y-3 rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/25 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Trophy className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                  <span className="rounded-full bg-emerald-500 px-2 py-0.5 text-[11px] font-bold text-slate-950">
+                    Nivell {rpg.level_progress.level} · {rpg.level_progress.rank}
+                  </span>
+                  <span className="text-xs font-medium text-sky-300">{rpg.archetype.name}</span>
+                </div>
+
+                <Link
+                  to="/rpg"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 hover:text-emerald-300"
+                >
+                  Obrir RPG <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] tabular-nums">
+                  <span className="inline-flex items-center gap-3 text-slate-300">
+                    <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
+                      <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+                      {rpg.profile.rc_balance} RC
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-orange-300 font-semibold">
+                      <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+                      {rpg.profile.tracking_streak}d
+                    </span>
+                  </span>
+                  <span className="text-emerald-300 font-medium">
+                    {rpg.level_progress.current_level_xp} / {rpg.level_progress.next_level_xp} XP
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                    style={{ width: `${rpg.level_progress.progress_pct}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-5 gap-1.5 text-center tabular-nums">
+                {(
+                  [
+                    { label: 'STR', val: rpg.profile.str, cls: 'text-rose-300' },
+                    { label: 'END', val: rpg.profile.end, cls: 'text-sky-300' },
+                    { label: 'VIT', val: rpg.profile.vit, cls: 'text-emerald-300' },
+                    { label: 'REC', val: rpg.profile.rec, cls: 'text-violet-300' },
+                    { label: 'INT', val: rpg.profile.int, cls: 'text-amber-300' },
+                  ] as const
+                ).map((s) => (
+                  <Link
+                    key={s.label}
+                    to="/rpg"
+                    className="rounded-lg border border-slate-800 bg-slate-950/70 py-1.5 transition hover:border-emerald-500/40"
+                  >
+                    <p className={`text-[10px] font-semibold ${s.cls}`}>{s.label}</p>
+                    <p className="text-xs font-bold text-white">{s.val}</p>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* Adherència setmanal */}
           <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
