@@ -54,20 +54,37 @@ type UserSettings struct {
 // IntegrationsStatus exposes non-secret integration configuration and sync health.
 type IntegrationsStatus struct {
 	HevyConfigured          bool       `json:"hevy_configured"`
+	HevyEnabled             bool       `json:"hevy_enabled"`
 	HevyLastSyncAt          *time.Time `json:"hevy_last_sync_at"`
 	HevyLastError           *string    `json:"hevy_last_error"`
 	GarminConfigured        bool       `json:"garmin_configured"`
+	GarminEnabled           bool       `json:"garmin_enabled"`
 	GarminEmail             *string    `json:"garmin_email"`
 	GarminLastSyncAt        *time.Time `json:"garmin_last_sync_at"`
 	GarminLastError         *string    `json:"garmin_last_error"`
 	GarminMFAPending        bool       `json:"garmin_mfa_pending"`
 	CorosConfigured         bool       `json:"coros_configured"`
+	CorosEnabled            bool       `json:"coros_enabled"`
 	CorosLastSyncAt         *time.Time `json:"coros_last_sync_at"`
 	CorosLastError          *string    `json:"coros_last_error"`
 	HealthConnectConfigured bool       `json:"health_connect_configured"`
+	HealthConnectEnabled    bool       `json:"health_connect_enabled"`
 	HealthConnectLastSyncAt *time.Time `json:"health_connect_last_sync_at"`
 	HealthConnectLastError  *string    `json:"health_connect_last_error"`
 	UpdatedAt               time.Time  `json:"updated_at"`
+}
+
+// UpdateIntegrationsParams captures credential and toggle changes for user_integrations.
+type UpdateIntegrationsParams struct {
+	HevyKeyEnc           *string
+	ClearHevy            bool
+	GarminEmail          *string
+	GarminPassEnc        *string
+	ClearGarmin          bool
+	HevyEnabled          *bool
+	GarminEnabled        *bool
+	CorosEnabled         *bool
+	HealthConnectEnabled *bool
 }
 
 // Repository manages persistence for user_settings, user_integrations, and default imports.
@@ -253,25 +270,30 @@ func (r *Repository) GetIntegrationsStatus(ctx context.Context, userID string) (
 	var hevySync, garminSync, corosSync, hcSync sql.NullTime
 
 	err := r.db.QueryRowContext(ctx, `
-		SELECT hevy_api_key_enc, hevy_last_sync_at, hevy_last_error,
-		       garmin_email, garmin_password_enc, garmin_last_sync_at, garmin_last_error,
+		SELECT hevy_api_key_enc, hevy_enabled, hevy_last_sync_at, hevy_last_error,
+		       garmin_email, garmin_password_enc, garmin_enabled, garmin_last_sync_at, garmin_last_error,
 		       garmin_mfa_pending,
-		       coros_access_token_enc, coros_last_sync_at, coros_last_error,
-		       health_ingest_token_hash, health_ingest_last_sync_at, health_ingest_last_error,
+		       coros_access_token_enc, coros_enabled, coros_last_sync_at, coros_last_error,
+		       health_ingest_token_hash, health_connect_enabled, health_ingest_last_sync_at, health_ingest_last_error,
 		       updated_at
 		FROM user_integrations
 		WHERE user_id = $1`,
 		userID,
 	).Scan(
-		&hevyEnc, &hevySync, &hevyErr,
-		&garminEmail, &garminPassEnc, &garminSync, &garminErr,
+		&hevyEnc, &st.HevyEnabled, &hevySync, &hevyErr,
+		&garminEmail, &garminPassEnc, &st.GarminEnabled, &garminSync, &garminErr,
 		&st.GarminMFAPending,
-		&corosAccessEnc, &corosSync, &corosErr,
-		&hcTokenHash, &hcSync, &hcErr,
+		&corosAccessEnc, &st.CorosEnabled, &corosSync, &corosErr,
+		&hcTokenHash, &st.HealthConnectEnabled, &hcSync, &hcErr,
 		&st.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
-		return &IntegrationsStatus{}, nil
+		return &IntegrationsStatus{
+			HevyEnabled:          true,
+			GarminEnabled:        true,
+			CorosEnabled:         true,
+			HealthConnectEnabled: true,
+		}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -318,36 +340,28 @@ func (r *Repository) GetIntegrationsStatus(ctx context.Context, userID string) (
 	return &st, nil
 }
 
-func (r *Repository) UpdateIntegrations(
-	ctx context.Context,
-	userID string,
-	hevyKeyEnc *string,
-	clearHevy bool,
-	garminEmail *string,
-	garminPassEnc *string,
-	clearGarmin bool,
-) (*IntegrationsStatus, error) {
+func (r *Repository) UpdateIntegrations(ctx context.Context, userID string, p UpdateIntegrationsParams) (*IntegrationsStatus, error) {
 	if _, err := r.db.ExecContext(ctx, `INSERT INTO user_integrations (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, userID); err != nil {
 		return nil, err
 	}
 
-	if clearHevy {
+	if p.ClearHevy {
 		if _, err := r.db.ExecContext(ctx, `
 			UPDATE user_integrations
 			SET hevy_api_key_enc = NULL, hevy_last_error = NULL, updated_at = NOW()
 			WHERE user_id = $1`, userID); err != nil {
 			return nil, err
 		}
-	} else if hevyKeyEnc != nil {
+	} else if p.HevyKeyEnc != nil {
 		if _, err := r.db.ExecContext(ctx, `
 			UPDATE user_integrations
 			SET hevy_api_key_enc = $2, hevy_last_error = NULL, updated_at = NOW()
-			WHERE user_id = $1`, userID, *hevyKeyEnc); err != nil {
+			WHERE user_id = $1`, userID, *p.HevyKeyEnc); err != nil {
 			return nil, err
 		}
 	}
 
-	if clearGarmin {
+	if p.ClearGarmin {
 		if _, err := r.db.ExecContext(ctx, `
 			UPDATE user_integrations
 			SET garmin_email = NULL, garmin_password_enc = NULL, garmin_last_error = NULL, garmin_mfa_pending = FALSE, updated_at = NOW()
@@ -355,21 +369,36 @@ func (r *Repository) UpdateIntegrations(
 			return nil, err
 		}
 	} else {
-		if garminEmail != nil {
+		if p.GarminEmail != nil {
 			if _, err := r.db.ExecContext(ctx, `
 				UPDATE user_integrations
 				SET garmin_email = $2, updated_at = NOW()
-				WHERE user_id = $1`, userID, *garminEmail); err != nil {
+				WHERE user_id = $1`, userID, *p.GarminEmail); err != nil {
 				return nil, err
 			}
 		}
-		if garminPassEnc != nil {
+		if p.GarminPassEnc != nil {
 			if _, err := r.db.ExecContext(ctx, `
 				UPDATE user_integrations
 				SET garmin_password_enc = $2, garmin_last_error = NULL, garmin_mfa_pending = FALSE, updated_at = NOW()
-				WHERE user_id = $1`, userID, *garminPassEnc); err != nil {
+				WHERE user_id = $1`, userID, *p.GarminPassEnc); err != nil {
 				return nil, err
 			}
+		}
+	}
+
+	if p.HevyEnabled != nil || p.GarminEnabled != nil || p.CorosEnabled != nil || p.HealthConnectEnabled != nil {
+		if _, err := r.db.ExecContext(ctx, `
+			UPDATE user_integrations
+			SET hevy_enabled = COALESCE($2, hevy_enabled),
+			    garmin_enabled = COALESCE($3, garmin_enabled),
+			    coros_enabled = COALESCE($4, coros_enabled),
+			    health_connect_enabled = COALESCE($5, health_connect_enabled),
+			    updated_at = NOW()
+			WHERE user_id = $1`,
+			userID, p.HevyEnabled, p.GarminEnabled, p.CorosEnabled, p.HealthConnectEnabled,
+		); err != nil {
+			return nil, err
 		}
 	}
 

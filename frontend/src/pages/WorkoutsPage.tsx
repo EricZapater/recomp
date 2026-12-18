@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { Plus, RefreshCw, ShieldAlert, Upload } from 'lucide-react';
 import { fetchIntegrations, fetchSettings, importDefaults } from '../api/settings';
 import {
@@ -10,9 +11,7 @@ import {
   listWorkoutPlan,
   listWorkouts,
   submitGarminMFA,
-  syncCoros,
-  syncGarmin,
-  syncHevy,
+  syncAllIntegrations,
   upsertDailyActivity,
   upsertWorkoutPlanDay,
 } from '../api/workouts';
@@ -68,9 +67,7 @@ export function WorkoutsPage() {
   const [activity, setActivity] = useState<DailyActivity[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const [syncingHevy, setSyncingHevy] = useState(false);
-  const [syncingGarmin, setSyncingGarmin] = useState(false);
-  const [syncingCoros, setSyncingCoros] = useState(false);
+  const [syncingAll, setSyncingAll] = useState(false);
   const [importingHC, setImportingHC] = useState(false);
   const hcFileInputRef = useRef<HTMLInputElement | null>(null);
   const [mfaRequired, setMfaRequired] = useState(false);
@@ -122,45 +119,23 @@ export function WorkoutsPage() {
     };
   }, [sourceFilter, loadAll]);
 
-  const handleSyncHevy = async () => {
-    setSyncingHevy(true);
+  const handleSyncAll = async () => {
+    setSyncingAll(true);
     setFeedback(null);
     try {
-      const res = await syncHevy();
-      await loadAll(sourceFilter);
-      setFeedback({
-        type: 'ok',
-        text: `Hevy sincronitzat: ${res.synced} sessions processades (${res.merged} fusionades amb Garmin).`,
-      });
-    } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error sincronitzant Hevy' });
-      setIntegrations(await fetchIntegrations().catch(() => integrations));
-    } finally {
-      setSyncingHevy(false);
-    }
-  };
-
-  const handleSyncGarmin = async () => {
-    setSyncingGarmin(true);
-    setFeedback(null);
-    try {
-      const res = await syncGarmin(3);
-      if (res.status === 'mfa_required') {
+      const res = await syncAllIntegrations(3);
+      if (res.mfa_required) {
         setMfaRequired(true);
-        setFeedback({ type: 'ok', text: 'Garmin demana codi MFA (revisa correu o SMS) per completar el login.' });
-      } else {
-        setMfaRequired(false);
-        await loadAll(sourceFilter);
-        setFeedback({
-          type: 'ok',
-          text: `Garmin sincronitzat: ${res.daily_synced} dies d'activitat i ${res.workouts_synced} sessions (${res.merged} fusionades).`,
-        });
       }
+      await loadAll(sourceFilter);
+      const hasError = res.providers.some((p) => p.status === 'error');
+      const summaryText = res.notes && res.notes.length > 0 ? res.notes.join(' · ') : 'Sincronització completada.';
+      setFeedback({ type: hasError ? 'err' : 'ok', text: summaryText });
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error sincronitzant Garmin' });
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error sincronitzant integracions' });
       setIntegrations(await fetchIntegrations().catch(() => integrations));
     } finally {
-      setSyncingGarmin(false);
+      setSyncingAll(false);
     }
   };
 
@@ -181,25 +156,6 @@ export function WorkoutsPage() {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Codi MFA incorrecte' });
     } finally {
       setSubmittingMfa(false);
-    }
-  };
-
-  const handleSyncCoros = async () => {
-    setSyncingCoros(true);
-    setFeedback(null);
-    try {
-      const res = await syncCoros(7);
-      await loadAll(sourceFilter);
-      const warnNote = res.warnings && res.warnings.length > 0 ? ` (${res.warnings.join('; ')})` : '';
-      setFeedback({
-        type: 'ok',
-        text: `COROS sincronitzat: ${res.daily_synced} dies i ${res.workouts_synced} sessions (${res.merged} fusionades)${warnNote}.`,
-      });
-    } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error sincronitzant COROS' });
-      setIntegrations(await fetchIntegrations().catch(() => integrations));
-    } finally {
-      setSyncingCoros(false);
     }
   };
 
@@ -405,107 +361,124 @@ export function WorkoutsPage() {
         </form>
       )}
 
-      {/* Sync status & actions */}
-      <section className="grid gap-2.5 sm:grid-cols-2">
-        <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-3.5">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-white">Hevy (Força)</p>
-            <p className="truncate text-[11px] text-slate-400">
-              {integrations?.hevy_configured
-                ? `Última sync: ${formatSyncTime(integrations.hevy_last_sync_at)}`
-                : 'No configurat a Ajustos'}
-            </p>
-            {integrations?.hevy_last_error && (
-              <p className="truncate text-[11px] text-rose-400">{integrations.hevy_last_error}</p>
-            )}
-          </div>
-          <button
-            type="button"
-            disabled={!integrations?.hevy_configured || syncingHevy}
-            onClick={() => void handleSyncHevy()}
-            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-sky-500/20 px-3 text-xs font-semibold text-sky-300 hover:bg-sky-500/30 disabled:opacity-40"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${syncingHevy ? 'animate-spin' : ''}`} aria-hidden="true" />
-            <span>Sync</span>
-          </button>
-        </div>
+      {/* Unified sync bar */}
+      {(() => {
+        const activeChips: { label: string; lastSync: string | null; error: string | null; cls: string }[] = [];
+        if (integrations?.hevy_configured && integrations.hevy_enabled) {
+          activeChips.push({
+            label: 'Hevy',
+            lastSync: integrations.hevy_last_sync_at,
+            error: integrations.hevy_last_error,
+            cls: 'border-sky-500/30 bg-sky-500/15 text-sky-300',
+          });
+        }
+        if (integrations?.garmin_configured && integrations.garmin_enabled) {
+          activeChips.push({
+            label: 'Garmin',
+            lastSync: integrations.garmin_last_sync_at,
+            error: integrations.garmin_last_error,
+            cls: 'border-amber-500/30 bg-amber-500/15 text-amber-300',
+          });
+        }
+        if (integrations?.coros_configured && integrations.coros_enabled) {
+          activeChips.push({
+            label: 'COROS',
+            lastSync: integrations.coros_last_sync_at,
+            error: integrations.coros_last_error,
+            cls: 'border-violet-500/30 bg-violet-500/15 text-violet-300',
+          });
+        }
+        if (integrations?.health_connect_configured && integrations.health_connect_enabled) {
+          activeChips.push({
+            label: 'Health Connect / Apple',
+            lastSync: integrations.health_connect_last_sync_at,
+            error: integrations.health_connect_last_error,
+            cls: 'border-teal-500/30 bg-teal-500/15 text-teal-300',
+          });
+        }
 
-        <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-3.5">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-white">Garmin Connect</p>
-            <p className="truncate text-[11px] text-slate-400">
-              {integrations?.garmin_configured
-                ? `Última sync: ${formatSyncTime(integrations.garmin_last_sync_at)}`
-                : 'No configurat a Ajustos'}
-            </p>
-            {integrations?.garmin_last_error && (
-              <p className="truncate text-[11px] text-rose-400">{integrations.garmin_last_error}</p>
-            )}
-          </div>
-          <button
-            type="button"
-            disabled={!integrations?.garmin_configured || syncingGarmin}
-            onClick={() => void handleSyncGarmin()}
-            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-amber-500/20 px-3 text-xs font-semibold text-amber-300 hover:bg-amber-500/30 disabled:opacity-40"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${syncingGarmin ? 'animate-spin' : ''}`} aria-hidden="true" />
-            <span>Sync</span>
-          </button>
-        </div>
+        const hasPullProvider = Boolean(
+          (integrations?.hevy_configured && integrations.hevy_enabled) ||
+            (integrations?.garmin_configured && integrations.garmin_enabled) ||
+            (integrations?.coros_configured && integrations.coros_enabled),
+        );
 
-        <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-3.5">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-white">COROS MCP</p>
-            <p className="truncate text-[11px] text-slate-400">
-              {integrations?.coros_configured
-                ? `Última sync: ${formatSyncTime(integrations.coros_last_sync_at)}`
-                : 'No connectat a Ajustos'}
-            </p>
-            {integrations?.coros_last_error && (
-              <p className="truncate text-[11px] text-rose-400">{integrations.coros_last_error}</p>
-            )}
-          </div>
-          <button
-            type="button"
-            disabled={!integrations?.coros_configured || syncingCoros}
-            onClick={() => void handleSyncCoros()}
-            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-violet-500/20 px-3 text-xs font-semibold text-violet-300 hover:bg-violet-500/30 disabled:opacity-40"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${syncingCoros ? 'animate-spin' : ''}`} aria-hidden="true" />
-            <span>Sync</span>
-          </button>
-        </div>
+        const latestIso = activeChips
+          .map((c) => c.lastSync)
+          .filter((v): v is string => Boolean(v))
+          .sort()
+          .pop() ?? null;
+        const activeErrors = activeChips.filter((c) => Boolean(c.error));
 
-        <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-3.5">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-white">Health Connect / Apple</p>
-            <p className="truncate text-[11px] text-slate-400">
-              {integrations?.health_connect_configured
-                ? `Últim webhook: ${formatSyncTime(integrations.health_connect_last_sync_at)}`
-                : 'Importa Health Connect.zip / CSV'}
-            </p>
-            {integrations?.health_connect_last_error && (
-              <p className="truncate text-[11px] text-rose-400">{integrations.health_connect_last_error}</p>
-            )}
-          </div>
-          <input
-            ref={hcFileInputRef}
-            type="file"
-            accept=".json,.csv,.zip,.db,.sqlite"
-            className="hidden"
-            onChange={(e) => void handleImportHCFile(e)}
-          />
-          <button
-            type="button"
-            disabled={importingHC}
-            onClick={() => hcFileInputRef.current?.click()}
-            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-teal-500/20 px-3 text-xs font-semibold text-teal-300 hover:bg-teal-500/30 disabled:opacity-40"
-          >
-            <Upload className={`h-3.5 w-3.5 ${importingHC ? 'animate-pulse' : ''}`} aria-hidden="true" />
-            <span>{importingHC ? 'Important...' : 'Importar'}</span>
-          </button>
-        </div>
-      </section>
+        return (
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeChips.length > 0 ? (
+                  activeChips.map((chip) => (
+                    <span
+                      key={chip.label}
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${chip.cls}`}
+                    >
+                      {chip.label}
+                    </span>
+                  ))
+                ) : (
+                  <p className="text-xs text-slate-400">
+                    Cap integració activa.{' '}
+                    <Link to="/settings" className="font-semibold text-emerald-400 hover:text-emerald-300">
+                      Configura i marca què vols sincronitzar a Ajustos
+                    </Link>
+                  </p>
+                )}
+              </div>
+              {activeChips.length > 0 && (
+                <p className="text-[11px] text-slate-400">
+                  Última sincronització: {formatSyncTime(latestIso)} · Automàtica amb el timer i el resum matinal
+                </p>
+              )}
+              {activeErrors.map((item) => (
+                <p key={item.label} className="truncate text-[11px] text-rose-400">
+                  {item.label}: {item.error}
+                </p>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {integrations?.health_connect_enabled && (
+                <>
+                  <input
+                    ref={hcFileInputRef}
+                    type="file"
+                    accept=".json,.csv,.zip,.db,.sqlite"
+                    className="hidden"
+                    onChange={(e) => void handleImportHCFile(e)}
+                  />
+                  <button
+                    type="button"
+                    disabled={importingHC}
+                    onClick={() => hcFileInputRef.current?.click()}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+                  >
+                    <Upload className={`h-3.5 w-3.5 ${importingHC ? 'animate-pulse' : ''}`} aria-hidden="true" />
+                    <span>{importingHC ? 'Important...' : 'Importar arxiu'}</span>
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                disabled={!hasPullProvider || syncingAll}
+                onClick={() => void handleSyncAll()}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-500 px-4 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncingAll ? 'animate-spin' : ''}`} aria-hidden="true" />
+                <span>{syncingAll ? 'Sincronitzant...' : 'Sincronitzar'}</span>
+              </button>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Garmin MFA input */}
       {mfaRequired && (

@@ -34,6 +34,10 @@ export function updateIntegrations(payload: {
   garmin_email?: string;
   garmin_password?: string;
   clear_garmin?: boolean;
+  hevy_enabled?: boolean;
+  garmin_enabled?: boolean;
+  coros_enabled?: boolean;
+  health_connect_enabled?: boolean;
 }): Promise<IntegrationsStatus> {
   return apiFetch('/api/integrations', {
     method: 'PUT',

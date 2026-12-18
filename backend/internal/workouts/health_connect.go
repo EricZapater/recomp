@@ -789,12 +789,15 @@ func (s *Service) IngestHealthPayloadByToken(ctx context.Context, token string, 
 	if tok == "" {
 		return nil, ErrHealthTokenInvalid
 	}
-	userID, err := s.repo.FindUserByHealthIngestTokenHash(ctx, sha256Hex(tok))
+	userID, enabled, err := s.repo.FindUserByHealthIngestTokenHash(ctx, sha256Hex(tok))
 	if errors.Is(err, sql.ErrNoRows) || userID == "" {
 		return nil, ErrHealthTokenInvalid
 	}
 	if err != nil {
 		return nil, err
+	}
+	if !enabled {
+		return nil, fmt.Errorf("la sincronització de Health Connect està desactivada a Ajustos")
 	}
 
 	bundle, err := ParseHealthConnectJSON(rawJSON, time.Now())

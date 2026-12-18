@@ -38,13 +38,17 @@ type UpdateSettingsInput struct {
 	NutritionistNotes      *string         `json:"nutritionist_notes"`
 }
 
-// UpdateIntegrationsInput updates encrypted API keys and credentials for Hevy & Garmin.
+// UpdateIntegrationsInput updates encrypted API keys, credentials, and per-provider sync toggles.
 type UpdateIntegrationsInput struct {
-	HevyAPIKey     *string `json:"hevy_api_key"`
-	ClearHevy      bool    `json:"clear_hevy"`
-	GarminEmail    *string `json:"garmin_email"`
-	GarminPassword *string `json:"garmin_password"`
-	ClearGarmin    bool    `json:"clear_garmin"`
+	HevyAPIKey           *string `json:"hevy_api_key"`
+	ClearHevy            bool    `json:"clear_hevy"`
+	GarminEmail          *string `json:"garmin_email"`
+	GarminPassword       *string `json:"garmin_password"`
+	ClearGarmin          bool    `json:"clear_garmin"`
+	HevyEnabled          *bool   `json:"hevy_enabled"`
+	GarminEnabled        *bool   `json:"garmin_enabled"`
+	CorosEnabled         *bool   `json:"coros_enabled"`
+	HealthConnectEnabled *bool   `json:"health_connect_enabled"`
 }
 
 // Service validates and coordinates settings and integration updates.
@@ -187,13 +191,15 @@ func (s *Service) UpdateIntegrations(ctx context.Context, userID string, in Upda
 		garminPassEncPtr = &enc
 	}
 
-	return s.repo.UpdateIntegrations(
-		ctx,
-		userID,
-		hevyEncPtr,
-		in.ClearHevy,
-		garminEmailPtr,
-		garminPassEncPtr,
-		in.ClearGarmin,
-	)
+	return s.repo.UpdateIntegrations(ctx, userID, UpdateIntegrationsParams{
+		HevyKeyEnc:           hevyEncPtr,
+		ClearHevy:            in.ClearHevy,
+		GarminEmail:          garminEmailPtr,
+		GarminPassEnc:        garminPassEncPtr,
+		ClearGarmin:          in.ClearGarmin,
+		HevyEnabled:          in.HevyEnabled,
+		GarminEnabled:        in.GarminEnabled,
+		CorosEnabled:         in.CorosEnabled,
+		HealthConnectEnabled: in.HealthConnectEnabled,
+	})
 }

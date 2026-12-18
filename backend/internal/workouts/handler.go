@@ -387,6 +387,22 @@ func (h *Handler) UpsertDailyActivity(c *gin.Context) {
 	c.JSON(http.StatusOK, saved)
 }
 
+type syncAllRequest struct {
+	Days int `json:"days"`
+}
+
+func (h *Handler) SyncAll(c *gin.Context) {
+	var req syncAllRequest
+	_ = c.ShouldBindJSON(&req)
+	userID := c.GetString("user_id")
+	res, err := h.service.SyncAllEnabledForUser(c.Request.Context(), userID, req.Days)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
 func (h *Handler) CreateManualWorkout(c *gin.Context) {
 	var in CreateManualWorkoutInput
 	if err := c.ShouldBindJSON(&in); err != nil {

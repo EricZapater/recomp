@@ -73,17 +73,21 @@ export interface UserSettings {
 
 export interface IntegrationsStatus {
   hevy_configured: boolean;
+  hevy_enabled: boolean;
   hevy_last_sync_at: string | null;
   hevy_last_error: string | null;
   garmin_configured: boolean;
+  garmin_enabled: boolean;
   garmin_email: string | null;
   garmin_last_sync_at: string | null;
   garmin_last_error: string | null;
   garmin_mfa_pending: boolean;
   coros_configured: boolean;
+  coros_enabled: boolean;
   coros_last_sync_at: string | null;
   coros_last_error: string | null;
   health_connect_configured: boolean;
+  health_connect_enabled: boolean;
   health_connect_last_sync_at: string | null;
   health_connect_last_error: string | null;
   updated_at: string;
@@ -438,6 +442,23 @@ export interface HealthIngestResult {
   daily_synced: number;
   workouts_synced: number;
   merged: number;
+}
+
+export interface SyncProviderSummary {
+  provider: string;
+  label: string;
+  status: 'ok' | 'mfa_required' | 'error';
+  daily_synced?: number;
+  workouts_synced?: number;
+  merged?: number;
+  error?: string;
+  warnings?: string[];
+}
+
+export interface SyncAllResult {
+  providers: SyncProviderSummary[];
+  mfa_required: boolean;
+  notes?: string[];
 }
 
 export interface CreateManualWorkoutPayload {

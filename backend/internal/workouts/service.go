@@ -387,55 +387,134 @@ func (s *Service) DeleteWorkoutPlanDay(ctx context.Context, userID, day string) 
 	return s.repo.DeleteWorkoutPlanDay(ctx, userID, dayNorm)
 }
 
-// SyncConfiguredIntegrations syncs whichever of Hevy, Garmin, and COROS are configured for userID and returns status notes.
-func (s *Service) SyncConfiguredIntegrations(ctx context.Context, userID string, days int) []string {
+func (s *Service) syncEnabledProviders(ctx context.Context, userID string, days int) (*SyncAllResult, error) {
 	if days <= 0 {
 		days = 3
 	}
 	secrets, err := s.repo.GetIntegrationSecrets(ctx, userID)
 	if err != nil {
+		return nil, err
+	}
+
+	out := &SyncAllResult{
+		Providers: make([]SyncProviderSummary, 0, 3),
+	}
+
+	if secrets.HevyEnabled && secrets.HevyAPIKeyEnc != "" {
+		res, syncErr := s.SyncHevyForUser(ctx, userID, days)
+		if syncErr != nil {
+			log.Printf("syncEnabledProviders Hevy error per usuari %s: %v", userID, syncErr)
+			out.Providers = append(out.Providers, SyncProviderSummary{
+				Provider: "hevy",
+				Label:    "Hevy",
+				Status:   "error",
+				Error:    syncErr.Error(),
+			})
+			out.Notes = append(out.Notes, "Hevy: error en la sincronització")
+		} else {
+			out.Providers = append(out.Providers, SyncProviderSummary{
+				Provider:       "hevy",
+				Label:          "Hevy",
+				Status:         "ok",
+				WorkoutsSynced: res.Synced,
+				Merged:         res.Merged,
+			})
+			out.Notes = append(out.Notes, fmt.Sprintf("Hevy: %d entrenaments revisats", res.Synced))
+		}
+	}
+
+	if secrets.GarminEnabled && secrets.GarminEmail != "" && secrets.GarminPasswordEnc != "" {
+		res, syncErr := s.SyncGarminForUser(ctx, userID, days)
+		if syncErr != nil {
+			log.Printf("syncEnabledProviders Garmin error per usuari %s: %v", userID, syncErr)
+			out.Providers = append(out.Providers, SyncProviderSummary{
+				Provider: "garmin",
+				Label:    "Garmin",
+				Status:   "error",
+				Error:    syncErr.Error(),
+			})
+			out.Notes = append(out.Notes, "Garmin: error en la sincronització")
+		} else if res.Status == "mfa_required" {
+			out.MFARequired = true
+			out.Providers = append(out.Providers, SyncProviderSummary{
+				Provider: "garmin",
+				Label:    "Garmin",
+				Status:   "mfa_required",
+			})
+			out.Notes = append(out.Notes, "Garmin: requereix verificació MFA")
+		} else {
+			out.Providers = append(out.Providers, SyncProviderSummary{
+				Provider:       "garmin",
+				Label:          "Garmin",
+				Status:         "ok",
+				DailySynced:    res.DailySynced,
+				WorkoutsSynced: res.WorkoutsSynced,
+				Merged:         res.Merged,
+			})
+			out.Notes = append(out.Notes, fmt.Sprintf("Garmin: %d dies, %d activitats", res.DailySynced, res.WorkoutsSynced))
+		}
+	}
+
+	if secrets.CorosEnabled && secrets.CorosAccessTokenEnc != "" {
+		corosDays := days
+		if corosDays < 7 {
+			corosDays = 7
+		}
+		res, syncErr := s.SyncCorosForUser(ctx, userID, corosDays)
+		if syncErr != nil {
+			log.Printf("syncEnabledProviders COROS error per usuari %s: %v", userID, syncErr)
+			out.Providers = append(out.Providers, SyncProviderSummary{
+				Provider: "coros",
+				Label:    "COROS",
+				Status:   "error",
+				Error:    syncErr.Error(),
+			})
+			out.Notes = append(out.Notes, "COROS: error en la sincronització")
+		} else {
+			out.Providers = append(out.Providers, SyncProviderSummary{
+				Provider:       "coros",
+				Label:          "COROS",
+				Status:         "ok",
+				DailySynced:    res.DailySynced,
+				WorkoutsSynced: res.WorkoutsSynced,
+				Merged:         res.Merged,
+				Warnings:       res.Warnings,
+			})
+			out.Notes = append(out.Notes, fmt.Sprintf("COROS: %d dies, %d activitats", res.DailySynced, res.WorkoutsSynced))
+		}
+	}
+
+	if secrets.HealthConnectEnabled && secrets.HealthIngestTokenHash != "" {
+		if secrets.HealthIngestLastSyncAt != nil {
+			out.Notes = append(out.Notes, fmt.Sprintf("Health Connect / Apple actiu (última ingesta: %s)", secrets.HealthIngestLastSyncAt.Format("02/01 15:04")))
+		} else {
+			out.Notes = append(out.Notes, "Health Connect / Apple actiu via webhook o importació.")
+		}
+	}
+
+	return out, nil
+}
+
+// SyncAllEnabledForUser manually syncs all providers enabled and configured by userID.
+func (s *Service) SyncAllEnabledForUser(ctx context.Context, userID string, days int) (*SyncAllResult, error) {
+	out, err := s.syncEnabledProviders(ctx, userID, days)
+	if err != nil {
+		return nil, err
+	}
+	if len(out.Providers) == 0 && len(out.Notes) == 0 {
+		return nil, fmt.Errorf("no tens cap integració activa per sincronitzar; activa-les a Ajustos")
+	}
+	return out, nil
+}
+
+// SyncConfiguredIntegrations syncs enabled integrations for morning briefings and returns status notes.
+func (s *Service) SyncConfiguredIntegrations(ctx context.Context, userID string, days int) []string {
+	out, err := s.syncEnabledProviders(ctx, userID, days)
+	if err != nil {
 		log.Printf("SyncConfiguredIntegrations error per usuari %s: %v", userID, err)
 		return []string{"No s'han pogut consultar les integracions."}
 	}
-
-	var notes []string
-	if secrets.HevyAPIKeyEnc != "" {
-		res, syncErr := s.SyncHevyForUser(ctx, userID, days)
-		if syncErr != nil {
-			log.Printf("SyncConfiguredIntegrations Hevy error per usuari %s: %v", userID, syncErr)
-			notes = append(notes, "Hevy: error en la sincronització prèvia")
-		} else {
-			notes = append(notes, fmt.Sprintf("Hevy sincronitzat (%d entrenaments revisats)", res.Synced))
-		}
-	}
-
-	if secrets.GarminEmail != "" && secrets.GarminPasswordEnc != "" {
-		res, syncErr := s.SyncGarminForUser(ctx, userID, days)
-		if syncErr != nil {
-			log.Printf("SyncConfiguredIntegrations Garmin error per usuari %s: %v", userID, syncErr)
-			notes = append(notes, "Garmin: error en la sincronització prèvia")
-		} else if res.Status == "mfa_required" {
-			notes = append(notes, "Garmin: requereix verificació MFA (dades pendents d'actualitzar)")
-		} else {
-			notes = append(notes, fmt.Sprintf("Garmin sincronitzat (%d dies, %d activitats)", res.DailySynced, res.WorkoutsSynced))
-		}
-	}
-
-	if secrets.CorosAccessTokenEnc != "" {
-		res, syncErr := s.SyncCorosForUser(ctx, userID, days)
-		if syncErr != nil {
-			log.Printf("SyncConfiguredIntegrations COROS error per usuari %s: %v", userID, syncErr)
-			notes = append(notes, "COROS: error en la sincronització prèvia")
-		} else {
-			notes = append(notes, fmt.Sprintf("COROS sincronitzat (%d dies, %d activitats)", res.DailySynced, res.WorkoutsSynced))
-		}
-	}
-
-	if secrets.HealthIngestTokenHash != "" && secrets.HealthIngestLastSyncAt != nil {
-		notes = append(notes, fmt.Sprintf("Health Connect actiu (últim webhook: %s)", secrets.HealthIngestLastSyncAt.Format("02/01 15:04")))
-	}
-
-	return notes
+	return out.Notes
 }
 
 // ImportRoutineAssignment maps one Hevy routine onto a target weekday of the user's workout plan.

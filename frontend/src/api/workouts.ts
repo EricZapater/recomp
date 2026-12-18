@@ -7,6 +7,7 @@ import type {
   HealthIngestResult,
   HevyRoutineSummary,
   ImportHevyRoutineAssignment,
+  SyncAllResult,
   SyncCorosResult,
   SyncGarminResult,
   SyncHevyResult,
@@ -16,6 +17,13 @@ import type {
   WorkoutPlanDay,
   WorkoutSource,
 } from '../types/api';
+
+export function syncAllIntegrations(days?: number): Promise<SyncAllResult> {
+  return apiFetch('/api/sync/all', {
+    method: 'POST',
+    body: JSON.stringify(days ? { days } : {}),
+  });
+}
 
 export function syncHevy(days?: number): Promise<SyncHevyResult> {
   return apiFetch('/api/sync/hevy', {

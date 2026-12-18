@@ -198,6 +198,7 @@ func main() {
 			protected.DELETE("/body-metrics/:date/photo/:side", bodyHandler.DeletePhoto)
 			protected.POST("/body-metrics/analyze", bodyHandler.AnalyzeProgress)
 
+			protected.POST("/sync/all", workoutsHandler.SyncAll)
 			protected.POST("/sync/hevy", workoutsHandler.SyncHevy)
 			protected.POST("/sync/garmin", workoutsHandler.SyncGarmin)
 			protected.POST("/sync/garmin/mfa", workoutsHandler.SubmitGarminMFA)

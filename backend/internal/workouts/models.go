@@ -118,6 +118,25 @@ type UpsertManualDailyActivityInput struct {
 	RestingHR    *int `json:"resting_hr"`
 }
 
+// SyncProviderSummary summarizes one provider's result inside a unified sync run.
+type SyncProviderSummary struct {
+	Provider       string   `json:"provider"`
+	Label          string   `json:"label"`
+	Status         string   `json:"status"`
+	DailySynced    int      `json:"daily_synced,omitempty"`
+	WorkoutsSynced int      `json:"workouts_synced,omitempty"`
+	Merged         int      `json:"merged,omitempty"`
+	Error          string   `json:"error,omitempty"`
+	Warnings       []string `json:"warnings,omitempty"`
+}
+
+// SyncAllResult summarizes a unified manual or scheduled sync across enabled providers.
+type SyncAllResult struct {
+	Providers   []SyncProviderSummary `json:"providers"`
+	MFARequired bool                  `json:"mfa_required"`
+	Notes       []string              `json:"notes,omitempty"`
+}
+
 // HevySet represents one set in a Hevy exercise payload.
 type HevySet struct {
 	Index    int      `json:"index"`

@@ -16,13 +16,15 @@ var (
 	ErrOAuthStateNotFound  = errors.New("estat OAuth invàlid o caducat")
 )
 
-// UserIntegrationSecrets stores encrypted credentials for a user.
+// UserIntegrationSecrets stores encrypted credentials and enabled toggles for a user.
 type UserIntegrationSecrets struct {
 	UserID                 string
 	HevyAPIKeyEnc          string
+	HevyEnabled            bool
 	HevyLastSyncAt         *time.Time
 	GarminEmail            string
 	GarminPasswordEnc      string
+	GarminEnabled          bool
 	GarminLastSyncAt       *time.Time
 	GarminMFAPending       bool
 	CorosServerURL         string
@@ -31,10 +33,12 @@ type UserIntegrationSecrets struct {
 	CorosClientSecretEnc   string
 	CorosAccessTokenEnc    string
 	CorosRefreshTokenEnc   string
+	CorosEnabled           bool
 	CorosTokenExpiresAt    *time.Time
 	CorosLastSyncAt        *time.Time
 	HealthIngestTokenHash  string
 	HealthIngestTokenEnc   string
+	HealthConnectEnabled   bool
 	HealthIngestLastSyncAt *time.Time
 }
 
@@ -70,23 +74,29 @@ func (r *Repository) GetIntegrationSecrets(ctx context.Context, userID string) (
 	var hevySync, gSync, cExp, cSync, hSync sql.NullTime
 
 	err := r.db.QueryRowContext(ctx, `
-		SELECT user_id::text, hevy_api_key_enc, hevy_last_sync_at,
-		       garmin_email, garmin_password_enc, garmin_last_sync_at, garmin_mfa_pending,
+		SELECT user_id::text, hevy_api_key_enc, hevy_enabled, hevy_last_sync_at,
+		       garmin_email, garmin_password_enc, garmin_enabled, garmin_last_sync_at, garmin_mfa_pending,
 		       coros_server_url, coros_token_endpoint, coros_client_id, coros_client_secret_enc,
-		       coros_access_token_enc, coros_refresh_token_enc, coros_token_expires_at, coros_last_sync_at,
-		       health_ingest_token_hash, health_ingest_token_enc, health_ingest_last_sync_at
+		       coros_access_token_enc, coros_refresh_token_enc, coros_enabled, coros_token_expires_at, coros_last_sync_at,
+		       health_ingest_token_hash, health_ingest_token_enc, health_connect_enabled, health_ingest_last_sync_at
 		FROM user_integrations
 		WHERE user_id = $1`,
 		userID,
 	).Scan(
-		&s.UserID, &hevyEnc, &hevySync,
-		&gEmail, &gPassEnc, &gSync, &s.GarminMFAPending,
+		&s.UserID, &hevyEnc, &s.HevyEnabled, &hevySync,
+		&gEmail, &gPassEnc, &s.GarminEnabled, &gSync, &s.GarminMFAPending,
 		&cServerURL, &cTokenEndpoint, &cClientID, &cClientSecretEnc,
-		&cAccessEnc, &cRefreshEnc, &cExp, &cSync,
-		&hHash, &hEnc, &hSync,
+		&cAccessEnc, &cRefreshEnc, &s.CorosEnabled, &cExp, &cSync,
+		&hHash, &hEnc, &s.HealthConnectEnabled, &hSync,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
-		return &UserIntegrationSecrets{UserID: userID}, nil
+		return &UserIntegrationSecrets{
+			UserID:               userID,
+			HevyEnabled:          true,
+			GarminEnabled:        true,
+			CorosEnabled:         true,
+			HealthConnectEnabled: true,
+		}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -152,7 +162,9 @@ func (r *Repository) ListActiveUsersWithHevy(ctx context.Context) ([]string, err
 		SELECT ui.user_id::text
 		FROM user_integrations ui
 		JOIN users u ON u.id = ui.user_id
-		WHERE u.is_active = TRUE AND ui.hevy_api_key_enc IS NOT NULL AND ui.hevy_api_key_enc <> ''`)
+		WHERE u.is_active = TRUE
+		  AND ui.hevy_enabled = TRUE
+		  AND ui.hevy_api_key_enc IS NOT NULL AND ui.hevy_api_key_enc <> ''`)
 	if err != nil {
 		return nil, err
 	}
@@ -174,6 +186,7 @@ func (r *Repository) ListActiveUsersWithGarmin(ctx context.Context) ([]string, e
 		FROM user_integrations ui
 		JOIN users u ON u.id = ui.user_id
 		WHERE u.is_active = TRUE
+		  AND ui.garmin_enabled = TRUE
 		  AND ui.garmin_email IS NOT NULL AND ui.garmin_email <> ''
 		  AND ui.garmin_password_enc IS NOT NULL AND ui.garmin_password_enc <> ''
 		  AND ui.garmin_mfa_pending = FALSE`)
@@ -231,6 +244,7 @@ func (r *Repository) ListActiveUsersWithCoros(ctx context.Context) ([]string, er
 		FROM user_integrations ui
 		JOIN users u ON u.id = ui.user_id
 		WHERE u.is_active = TRUE
+		  AND ui.coros_enabled = TRUE
 		  AND ui.coros_access_token_enc IS NOT NULL AND ui.coros_access_token_enc <> ''`)
 	if err != nil {
 		return nil, err
@@ -367,19 +381,20 @@ func (r *Repository) ClearHealthIngestToken(ctx context.Context, userID string) 
 	return err
 }
 
-func (r *Repository) FindUserByHealthIngestTokenHash(ctx context.Context, tokenHash string) (string, error) {
+func (r *Repository) FindUserByHealthIngestTokenHash(ctx context.Context, tokenHash string) (string, bool, error) {
 	var userID string
+	var enabled bool
 	err := r.db.QueryRowContext(ctx, `
-		SELECT ui.user_id::text
+		SELECT ui.user_id::text, ui.health_connect_enabled
 		FROM user_integrations ui
 		JOIN users u ON u.id = ui.user_id
 		WHERE u.is_active = TRUE AND ui.health_ingest_token_hash = $1`,
 		tokenHash,
-	).Scan(&userID)
+	).Scan(&userID, &enabled)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return userID, nil
+	return userID, enabled, nil
 }
 
 func (r *Repository) MarkHealthIngestSyncResult(ctx context.Context, userID string, syncErr error) {

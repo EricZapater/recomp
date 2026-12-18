@@ -337,6 +337,26 @@ export function SettingsPage() {
     }
   };
 
+  const handleToggleIntegration = async (
+    key: 'hevy_enabled' | 'garmin_enabled' | 'coros_enabled' | 'health_connect_enabled',
+    nextVal: boolean,
+  ) => {
+    setSavingIntegrations(true);
+    setFeedback(null);
+    try {
+      const updated = await updateIntegrations({ [key]: nextVal });
+      setIntegrations(updated);
+      setFeedback({
+        type: 'ok',
+        text: nextVal ? 'Sincronització activada per a aquesta integració.' : 'Sincronització pausada per a aquesta integració.',
+      });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error actualitzant integració' });
+    } finally {
+      setSavingIntegrations(false);
+    }
+  };
+
   const handleConnectCoros = async () => {
     setCorosBusy(true);
     setFeedback(null);
@@ -1040,14 +1060,31 @@ export function SettingsPage() {
 
       {/* Integracions Hevy, Garmin, COROS i Health Connect */}
       <form onSubmit={handleSaveIntegrations} className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
-        <h2 className="text-base font-semibold text-white">Integracions (Hevy, Garmin, COROS i Health Connect)</h2>
+        <div>
+          <h2 className="text-base font-semibold text-white">Integracions (Hevy, Garmin, COROS i Health Connect)</h2>
+          <p className="mt-0.5 text-xs text-slate-400">
+            Marca les integracions que vols sincronitzar tant automàticament amb el timer com amb el botó únic d&apos;Entrenaments.
+          </p>
+        </div>
 
-        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-white">Hevy API</span>
-            <span className={`text-xs ${integrations?.hevy_configured ? 'text-emerald-400' : 'text-slate-500'}`}>
-              {integrations?.hevy_configured ? 'Configurada' : 'No configurada'}
-            </span>
+        <div className={`space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 transition ${integrations?.hevy_enabled === false ? 'opacity-65' : ''}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="text-sm font-medium text-white">Hevy API</span>
+              <span className={`text-xs ${integrations?.hevy_configured ? 'text-emerald-400' : 'text-slate-500'}`}>
+                {integrations?.hevy_configured ? 'Configurada' : 'No configurada'}
+              </span>
+            </div>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-200">
+              <input
+                type="checkbox"
+                checked={integrations?.hevy_enabled ?? true}
+                disabled={savingIntegrations}
+                onChange={(e) => void handleToggleIntegration('hevy_enabled', e.target.checked)}
+                className="h-4 w-4 accent-emerald-500"
+              />
+              <span>Sincronitzar</span>
+            </label>
           </div>
           {integrations?.hevy_last_sync_at && (
             <p className="text-[11px] text-slate-400">
@@ -1081,16 +1118,28 @@ export function SettingsPage() {
           )}
         </div>
 
-        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-white">Garmin Connect</span>
-            <span className={`text-xs ${integrations?.garmin_configured ? 'text-emerald-400' : 'text-slate-500'}`}>
-              {integrations?.garmin_configured
-                ? integrations.garmin_mfa_pending
-                  ? 'MFA pendent'
-                  : 'Configurada'
-                : 'No configurada'}
-            </span>
+        <div className={`space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 transition ${integrations?.garmin_enabled === false ? 'opacity-65' : ''}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="text-sm font-medium text-white">Garmin Connect</span>
+              <span className={`text-xs ${integrations?.garmin_configured ? 'text-emerald-400' : 'text-slate-500'}`}>
+                {integrations?.garmin_configured
+                  ? integrations.garmin_mfa_pending
+                    ? 'MFA pendent'
+                    : 'Configurada'
+                  : 'No configurada'}
+              </span>
+            </div>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-200">
+              <input
+                type="checkbox"
+                checked={integrations?.garmin_enabled ?? true}
+                disabled={savingIntegrations}
+                onChange={(e) => void handleToggleIntegration('garmin_enabled', e.target.checked)}
+                className="h-4 w-4 accent-emerald-500"
+              />
+              <span>Sincronitzar</span>
+            </label>
           </div>
           {integrations?.garmin_last_sync_at && (
             <p className="text-[11px] text-slate-400">
@@ -1143,17 +1192,29 @@ export function SettingsPage() {
         </button>
 
         {/* COROS MCP OAuth */}
-        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-          <div className="flex items-center justify-between gap-2">
+        <div className={`space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 transition ${integrations?.coros_enabled === false ? 'opacity-65' : ''}`}>
+          <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <span className="text-sm font-medium text-white">COROS (MCP oficial · OAuth 2.0)</span>
+              <div className="flex items-center gap-2.5">
+                <span className="text-sm font-medium text-white">COROS (MCP oficial · OAuth 2.0)</span>
+                <span className={`shrink-0 text-xs ${integrations?.coros_configured ? 'text-violet-300' : 'text-slate-500'}`}>
+                  {integrations?.coros_configured ? 'Connectada' : 'No connectada'}
+                </span>
+              </div>
               <p className="text-[11px] text-slate-400">
                 Sincronitza entrenaments, passos, son i FC en repòs automàticament sense contrasenya emmagatzemada.
               </p>
             </div>
-            <span className={`shrink-0 text-xs ${integrations?.coros_configured ? 'text-violet-300' : 'text-slate-500'}`}>
-              {integrations?.coros_configured ? 'Connectada' : 'No connectada'}
-            </span>
+            <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-slate-200">
+              <input
+                type="checkbox"
+                checked={integrations?.coros_enabled ?? true}
+                disabled={savingIntegrations}
+                onChange={(e) => void handleToggleIntegration('coros_enabled', e.target.checked)}
+                className="h-4 w-4 accent-emerald-500"
+              />
+              <span>Sincronitzar</span>
+            </label>
           </div>
           {integrations?.coros_last_sync_at && (
             <p className="text-[11px] text-slate-400">
@@ -1198,18 +1259,30 @@ export function SettingsPage() {
         </div>
 
         {/* Apple Health (iOS) & Google Health Connect (Android) */}
-        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-          <div className="flex items-center justify-between gap-2">
+        <div className={`space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 transition ${integrations?.health_connect_enabled === false ? 'opacity-65' : ''}`}>
+          <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <span className="text-sm font-medium text-white">Apple Health (iOS) i Health Connect (Android)</span>
+              <div className="flex items-center gap-2.5">
+                <span className="text-sm font-medium text-white">Apple Health (iOS) i Health Connect (Android)</span>
+                <span className={`shrink-0 text-xs ${integrations?.health_connect_configured ? 'text-teal-300' : 'text-slate-500'}`}>
+                  {integrations?.health_connect_configured ? 'Token actiu' : 'No configurat'}
+                </span>
+              </div>
               <p className="text-[11px] text-slate-400">
                 Sincronitza via Dreceres d&apos;iOS, webhook d&apos;Android o importa directament el{' '}
                 <code>Health Connect.zip</code> natiu d&apos;Android (.zip / .db / .csv / .json).
               </p>
             </div>
-            <span className={`shrink-0 text-xs ${integrations?.health_connect_configured ? 'text-teal-300' : 'text-slate-500'}`}>
-              {integrations?.health_connect_configured ? 'Token actiu' : 'No configurat'}
-            </span>
+            <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-slate-200">
+              <input
+                type="checkbox"
+                checked={integrations?.health_connect_enabled ?? true}
+                disabled={savingIntegrations}
+                onChange={(e) => void handleToggleIntegration('health_connect_enabled', e.target.checked)}
+                className="h-4 w-4 accent-emerald-500"
+              />
+              <span>Sincronitzar</span>
+            </label>
           </div>
           {integrations?.health_connect_last_sync_at && (
             <p className="text-[11px] text-slate-400">
