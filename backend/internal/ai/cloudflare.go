@@ -268,7 +268,7 @@ func (c *CloudflareClient) doStructuredRequest(
 		Messages:       messages,
 		ResponseFormat: rf,
 		Stream:         false,
-		MaxTokens:      2048,
+		MaxTokens:      4096,
 	}
 
 	payload, err := json.Marshal(reqBody)

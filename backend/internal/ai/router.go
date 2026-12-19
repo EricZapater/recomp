@@ -157,6 +157,43 @@ func (r *Router) ResolveProviders(mode string) ([]string, error) {
 	}
 }
 
+// RunStructuredProvider executes a structured JSON generation call against a single specified provider.
+func (r *Router) RunStructuredProvider(
+	ctx context.Context,
+	provider string,
+	task string,
+	systemPrompt string,
+	parts []gemini.Part,
+	schema json.RawMessage,
+) StructuredOutcome {
+	model := r.ModelFor(provider, task)
+	var raw json.RawMessage
+	var callErr error
+	if provider == ProviderCloudflare {
+		if r.Cloudflare == nil {
+			callErr = ErrCloudflareNotConfigured
+		} else {
+			raw, callErr = r.Cloudflare.GenerateStructuredJSON(ctx, model, systemPrompt, parts, schema)
+		}
+	} else {
+		if r.Gemini == nil {
+			callErr = gemini.ErrNotConfigured
+		} else {
+			raw, callErr = r.Gemini.GenerateStructuredJSON(ctx, model, systemPrompt, parts, schema)
+		}
+	}
+	out := StructuredOutcome{
+		Provider: provider,
+		Label:    ProviderLabel(provider),
+		Model:    model,
+		RawJSON:  raw,
+	}
+	if callErr != nil {
+		out.Error = callErr.Error()
+	}
+	return out
+}
+
 // RunStructured executes a structured JSON generation task across Gemini and/or Cloudflare according to mode.
 func (r *Router) RunStructured(
 	ctx context.Context,
@@ -173,24 +210,7 @@ func (r *Router) RunStructured(
 	normMode := NormalizeMode(mode)
 
 	runOne := func(provider string) StructuredOutcome {
-		model := r.ModelFor(provider, task)
-		var raw json.RawMessage
-		var callErr error
-		if provider == ProviderCloudflare {
-			raw, callErr = r.Cloudflare.GenerateStructuredJSON(ctx, model, systemPrompt, parts, schema)
-		} else {
-			raw, callErr = r.Gemini.GenerateStructuredJSON(ctx, model, systemPrompt, parts, schema)
-		}
-		out := StructuredOutcome{
-			Provider: provider,
-			Label:    ProviderLabel(provider),
-			Model:    model,
-			RawJSON:  raw,
-		}
-		if callErr != nil {
-			out.Error = callErr.Error()
-		}
-		return out
+		return r.RunStructuredProvider(ctx, provider, task, systemPrompt, parts, schema)
 	}
 
 	if normMode == ModeDual && len(providers) > 1 {

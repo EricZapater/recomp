@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"recomp/backend/internal/ai"
 	"recomp/backend/internal/gemini"
@@ -57,10 +59,12 @@ type ParsedNutritionPlan struct {
 	CarbEquivalents   []ImportedCarbEquivalent `json:"carb_equivalents"`
 }
 
-// ParseNutritionPlanResponse wraps the extracted plan with the AI provider used.
+// ParseNutritionPlanResponse wraps the extracted plan with the AI provider and consensus trace.
 type ParseNutritionPlanResponse struct {
-	Provider string              `json:"provider"`
-	Plan     ParsedNutritionPlan `json:"plan"`
+	Provider       string                `json:"provider"`
+	Plan           ParsedNutritionPlan   `json:"plan"`
+	Consensus      *PlanConsensusSummary `json:"consensus,omitempty"`
+	ConsensusLogID *int64                `json:"consensus_log_id,omitempty"`
 }
 
 // ApplyNutritionPlanInput persists a user-reviewed nutritionist plan into templates, carbs, and settings.
@@ -79,7 +83,8 @@ type ApplyNutritionPlanResult struct {
 	SettingsUpdated   bool `json:"settings_updated"`
 }
 
-// ParseNutritionPlan uses AI (Gemini for PDFs, fallback mode for images/text) to structure a nutritionist's diet.
+// ParseNutritionPlan uses multi-AI consensus (Gemini PDF extraction audited by Cloudflare in dual mode,
+// or symmetric 1–3 round consensus for images/text) to structure a nutritionist's diet.
 func (s *Service) ParseNutritionPlan(
 	ctx context.Context,
 	userID string,
@@ -89,6 +94,7 @@ func (s *Service) ParseNutritionPlan(
 	if s.aiRouter == nil {
 		return nil, gemini.ErrNotConfigured
 	}
+	startedAt := time.Now()
 	cleanText := strings.TrimSpace(rawText)
 	if cleanText == "" && len(files) == 0 {
 		return nil, fmt.Errorf("cal aportar un PDF, fotos o el text de la pauta nutricional")
@@ -97,14 +103,21 @@ func (s *Service) ParseNutritionPlan(
 		return nil, fmt.Errorf("màxim %d fitxers per importació", maxPlanFiles)
 	}
 
-	var parts []gemini.Part
+	var geminiParts []gemini.Part
+	var nonPDFParts []gemini.Part
 	if cleanText != "" {
-		parts = append(parts, gemini.NewTextPart("Text de la pauta del nutricionista:\n"+cleanText))
+		textPart := gemini.NewTextPart("Text de la pauta del nutricionista:\n" + cleanText)
+		geminiParts = append(geminiParts, textPart)
+		nonPDFParts = append(nonPDFParts, textPart)
 	} else {
-		parts = append(parts, gemini.NewTextPart("Extreu tota la pauta nutricional dels documents/imatges adjunts."))
+		textPart := gemini.NewTextPart("Extreu tota la pauta nutricional dels documents/imatges adjunts.")
+		geminiParts = append(geminiParts, textPart)
+		nonPDFParts = append(nonPDFParts, textPart)
 	}
 
 	hasPDF := false
+	var pdfFilenames []string
+	var imgCount int
 	for _, f := range files {
 		if len(f.Data) == 0 {
 			continue
@@ -116,7 +129,10 @@ func (s *Service) ParseNutritionPlan(
 				return nil, fmt.Errorf("el PDF %s supera el màxim de 15 MB", f.Filename)
 			}
 			hasPDF = true
-			parts = append(parts, gemini.NewFilePart("application/pdf", f.Data))
+			if strings.TrimSpace(f.Filename) != "" {
+				pdfFilenames = append(pdfFilenames, strings.TrimSpace(f.Filename))
+			}
+			geminiParts = append(geminiParts, gemini.NewFilePart("application/pdf", f.Data))
 			continue
 		}
 
@@ -124,53 +140,105 @@ func (s *Service) ParseNutritionPlan(
 		if err != nil {
 			return nil, fmt.Errorf("imatge %s no vàlida: %w", f.Filename, err)
 		}
-		parts = append(parts, gemini.NewImagePart("image/jpeg", jpegBytes))
+		imgCount++
+		imgPart := gemini.NewImagePart("image/jpeg", jpegBytes)
+		geminiParts = append(geminiParts, imgPart)
+		nonPDFParts = append(nonPDFParts, imgPart)
 	}
 
-	aiMode := ai.ModeFallback
-	if hasPDF {
-		aiMode = ai.ModeGemini
+	aiMode := ai.ModeDual
+	if s.repo != nil {
+		aiMode = ai.NormalizeMode(s.repo.GetUserAIMode(ctx, userID))
 	}
-	if _, err := s.aiRouter.ResolveProviders(aiMode); err != nil {
-		if hasPDF {
-			return nil, fmt.Errorf("cal configurar GEMINI_API_KEY al servidor per analitzar fitxers PDF")
+	if !hasPDF {
+		if _, err := s.aiRouter.ResolveProviders(aiMode); err != nil {
+			return nil, err
 		}
-		return nil, err
 	}
 
 	promptBytes, err := os.ReadFile(filepath.Join(s.assetsDir, "prompts", "nutrition_plan_importer.txt"))
 	if err != nil {
 		return nil, fmt.Errorf("error carregant prompt nutrition_plan_importer.txt: %w", err)
 	}
-	schemaBytes, err := os.ReadFile(filepath.Join(s.assetsDir, "schemas", "nutrition_plan_import_schema.json"))
+	consensusPromptBytes, err := os.ReadFile(filepath.Join(s.assetsDir, "prompts", "nutrition_plan_consensus.txt"))
 	if err != nil {
-		return nil, fmt.Errorf("error carregant esquema nutrition_plan_import_schema.json: %w", err)
+		return nil, fmt.Errorf("error carregant prompt nutrition_plan_consensus.txt: %w", err)
+	}
+	schemaBytes, err := os.ReadFile(filepath.Join(s.assetsDir, "schemas", "nutrition_plan_consensus_schema.json"))
+	if err != nil {
+		return nil, fmt.Errorf("error carregant esquema nutrition_plan_consensus_schema.json: %w", err)
 	}
 
-	outcomes, err := s.aiRouter.RunStructured(ctx, aiMode, "meal", string(promptBytes), parts, json.RawMessage(schemaBytes))
+	plan, consensusSummary, err := s.runPlanConsensus(
+		ctx,
+		aiMode,
+		hasPDF,
+		pdfFilenames,
+		geminiParts,
+		nonPDFParts,
+		string(promptBytes),
+		string(consensusPromptBytes),
+		json.RawMessage(schemaBytes),
+	)
 	if err != nil {
 		return nil, err
 	}
 
-	var parsed ParsedNutritionPlan
-	var usedProvider string
-	for _, out := range outcomes {
-		if out.Error != "" || len(out.RawJSON) == 0 {
-			continue
-		}
-		if uErr := json.Unmarshal(out.RawJSON, &parsed); uErr == nil {
-			usedProvider = out.Provider
-			break
-		}
-	}
-	if usedProvider == "" {
-		return nil, fmt.Errorf("no s'ha pogut interpretar la pauta nutricional")
+	usedProvider := "consensus"
+	if len(consensusSummary.Providers) == 1 {
+		usedProvider = consensusSummary.Providers[0]
 	}
 
-	normalizeParsedPlan(&parsed)
+	var consensusLogID *int64
+	if s.consensusLogs != nil {
+		var inputParts []string
+		if len(pdfFilenames) > 0 {
+			inputParts = append(inputParts, "PDF: "+strings.Join(pdfFilenames, ", "))
+		} else if hasPDF {
+			inputParts = append(inputParts, "PDF")
+		}
+		if imgCount > 0 {
+			inputParts = append(inputParts, fmt.Sprintf("%d imatge(s)", imgCount))
+		}
+		if cleanText != "" {
+			inputParts = append(inputParts, truncateSummary(cleanText, 100))
+		}
+		inputSummary := strings.Join(inputParts, " · ")
+		resultSummary := fmt.Sprintf(
+			"%d kcal · %d plantilles · %d equiv.",
+			plan.KcalTarget, len(plan.MealTemplates), len(plan.CarbEquivalents),
+		)
+		logID, logErr := s.consensusLogs.Record(ctx, ai.ConsensusLogEntry{
+			UserID:        userID,
+			TaskType:      ai.ConsensusTaskNutritionPlan,
+			AIMode:        aiMode,
+			Providers:     consensusSummary.Providers,
+			Iterations:    consensusSummary.Iterations,
+			MaxIterations: consensusSummary.MaxIterations,
+			Agreed:        consensusSummary.Agreed,
+			InputSummary:  inputSummary,
+			ResultSummary: resultSummary,
+			Rounds:        consensusSummary.Rounds,
+			FinalResult:   plan,
+			Metadata: map[string]any{
+				"has_pdf":       hasPDF,
+				"pdf_filenames": pdfFilenames,
+				"images_count":  imgCount,
+			},
+			DurationMS: int(time.Since(startedAt).Milliseconds()),
+		})
+		if logErr != nil {
+			log.Printf("error registrant log de consens de pauta nutricional: %v", logErr)
+		} else if logID > 0 {
+			consensusLogID = &logID
+		}
+	}
+
 	return &ParseNutritionPlanResponse{
-		Provider: usedProvider,
-		Plan:     parsed,
+		Provider:       usedProvider,
+		Plan:           plan,
+		Consensus:      &consensusSummary,
+		ConsensusLogID: consensusLogID,
 	}, nil
 }
 

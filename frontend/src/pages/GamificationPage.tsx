@@ -26,7 +26,14 @@ import {
   redeemReward,
   updateLeaderboardPrefs,
 } from '../api/gamification';
+import {
+  loadAvatarAppearance,
+  saveAvatarAppearance,
+  type AvatarAppearance,
+} from '../components/gamification/avatarEvolution';
+import { RpgHeroCard } from '../components/gamification/RpgHeroCard';
 import { StatsRadarChart } from '../components/gamification/StatsRadarChart';
+import { useAuthStore } from '../store/authStore';
 import type { GamificationOverview, LeaderboardResponse, LedgerEntry, Reward } from '../types/api';
 
 type TabKey = 'overview' | 'missions' | 'shop' | 'ranking' | 'ledger';
@@ -57,7 +64,9 @@ function ledgerStatBadges(e: LedgerEntry): { label: string; positive: boolean }[
 }
 
 export function GamificationPage() {
+  const user = useAuthStore((s) => s.user);
   const [tab, setTab] = useState<TabKey>('overview');
+  const [appearance, setAppearance] = useState<AvatarAppearance>(() => loadAvatarAppearance(user?.id));
   const [data, setData] = useState<GamificationOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -93,6 +102,15 @@ export function GamificationPage() {
       setLbLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    setAppearance(loadAvatarAppearance(user?.id));
+  }, [user?.id]);
+
+  const handleAppearanceChange = (next: AvatarAppearance) => {
+    setAppearance(next);
+    saveAvatarAppearance(user?.id, next);
+  };
 
   useEffect(() => {
     let active = true;
@@ -395,9 +413,30 @@ export function GamificationPage() {
         ))}
       </div>
 
-      {/* TAB 1: OVERVIEW (Radar + Stats + Bottleneck + Today Preview + Trophies) */}
+      {/* TAB 1: OVERVIEW (Hero Avatar + Radar + Stats + Bottleneck + Today Preview + Trophies) */}
       {tab === 'overview' && (
         <div className="space-y-4">
+          <RpgHeroCard
+            stats={{
+              level: level_progress.level,
+              rank: level_progress.rank,
+              archetypeCode: archetype.code,
+              archetypeName: archetype.name,
+              hybridBonus: archetype.hybrid_bonus,
+              str: profile.str,
+              end: profile.end,
+              vit: profile.vit,
+              rec: profile.rec,
+              intScore: profile.int,
+              streak: profile.tracking_streak,
+              shields: profile.shields,
+              flexDayToday: flex_day_today,
+              unlockedAchievements: unlockedCount,
+            }}
+            appearance={appearance}
+            onChangeAppearance={handleAppearanceChange}
+          />
+
           <section className="grid gap-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 sm:grid-cols-2 sm:items-center">
             <StatsRadarChart
               str={profile.str}

@@ -59,12 +59,53 @@ type BodyProviderAnalysis struct {
 	Error    string                `json:"error,omitempty"`
 }
 
+// BodyConsensusProposal mirrors schemas/body_progress_consensus_schema.json.
+type BodyConsensusProposal struct {
+	EstimatedBodyFatPct float64 `json:"estimated_body_fat_pct"`
+	BodyFatRange        string  `json:"body_fat_range"`
+	ReportMarkdown      string  `json:"report_markdown"`
+	Agreed              bool    `json:"agreed"`
+	ConsensusComment    string  `json:"consensus_comment"`
+}
+
+// BodyProviderProposal captures one AI provider's output within a body consensus round.
+type BodyProviderProposal struct {
+	Provider            string  `json:"provider"`
+	Label               string  `json:"label"`
+	Model               string  `json:"model,omitempty"`
+	EstimatedBodyFatPct float64 `json:"estimated_body_fat_pct,omitempty"`
+	BodyFatRange        string  `json:"body_fat_range,omitempty"`
+	ReportMarkdown      string  `json:"report_markdown,omitempty"`
+	Agreed              bool    `json:"agreed"`
+	ConsensusComment    string  `json:"consensus_comment,omitempty"`
+	Error               string  `json:"error,omitempty"`
+}
+
+// BodyConsensusRound captures all provider proposals for one iteration.
+type BodyConsensusRound struct {
+	Iteration int                    `json:"iteration"`
+	Proposals []BodyProviderProposal `json:"proposals"`
+	Agreed    bool                   `json:"agreed"`
+	Summary   string                 `json:"summary,omitempty"`
+}
+
+// BodyConsensusSummary summarizes the multi-AI negotiation process for body composition.
+type BodyConsensusSummary struct {
+	Iterations    int                  `json:"iterations"`
+	MaxIterations int                  `json:"max_iterations"`
+	Agreed        bool                 `json:"agreed"`
+	Providers     []string             `json:"providers"`
+	Rounds        []BodyConsensusRound `json:"rounds"`
+}
+
 // BodyAnalyzeResponse is returned by POST /api/body-metrics/analyze.
 type BodyAnalyzeResponse struct {
-	Mode     string                 `json:"mode"`
-	AIMode   string                 `json:"ai_mode"`
-	Provider string                 `json:"provider"`
-	Metric   *BodyMetric            `json:"metric"`
-	Analysis BodyProgressAIResult   `json:"analysis"`
-	Results  []BodyProviderAnalysis `json:"results,omitempty"`
+	Mode           string                 `json:"mode"`
+	AIMode         string                 `json:"ai_mode"`
+	Provider       string                 `json:"provider"`
+	Metric         *BodyMetric            `json:"metric"`
+	Analysis       BodyProgressAIResult   `json:"analysis"`
+	Results        []BodyProviderAnalysis `json:"results,omitempty"`
+	Consensus      *BodyConsensusSummary  `json:"consensus,omitempty"`
+	ConsensusLogID *int64                 `json:"consensus_log_id,omitempty"`
 }

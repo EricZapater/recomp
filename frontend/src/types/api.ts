@@ -233,11 +233,60 @@ export interface CreateMealPayload {
 
 export interface MealAnalysisItem {
   name: string;
+  usda_query?: string;
   estimated_grams: number;
   kcal: number;
   protein_g: number;
   carbs_g: number;
   fat_g: number;
+  source?: 'usda' | 'ai_fallback';
+  usda_fdc_id?: number;
+  usda_description?: string;
+  usda_data_type?: string;
+}
+
+export interface MealCompositionItem {
+  name: string;
+  usda_query: string;
+  estimated_grams: number;
+  kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+}
+
+export interface MealProviderProposal {
+  provider: string;
+  label: string;
+  model?: string;
+  meal_summary?: string;
+  items?: MealCompositionItem[];
+  agreed: boolean;
+  consensus_comment?: string;
+  error?: string;
+}
+
+export interface MealConsensusRound {
+  iteration: number;
+  proposals: MealProviderProposal[];
+  agreed: boolean;
+  summary?: string;
+}
+
+export interface MealConsensusSummary {
+  iterations: number;
+  max_iterations: number;
+  agreed: boolean;
+  providers: string[];
+  rounds: MealConsensusRound[];
+}
+
+export interface USDAValidationSummary {
+  validated_items: number;
+  fallback_items: number;
+  total_items: number;
+  using_demo_key?: boolean;
+  warning?: string;
 }
 
 export interface MealAnalysisResult {
@@ -266,6 +315,9 @@ export interface AnalyzeMealResponse {
   analysis: MealAnalysisResult;
   raw_json: unknown;
   results?: MealProviderAnalysis[];
+  consensus?: MealConsensusSummary;
+  usda_validation?: USDAValidationSummary;
+  consensus_log_id?: number;
 }
 
 export interface UpdateMealPayload {
@@ -527,6 +579,33 @@ export interface BodyProviderAnalysis {
   error?: string;
 }
 
+export interface BodyProviderProposal {
+  provider: string;
+  label: string;
+  model?: string;
+  estimated_body_fat_pct?: number;
+  body_fat_range?: string;
+  report_markdown?: string;
+  agreed: boolean;
+  consensus_comment?: string;
+  error?: string;
+}
+
+export interface BodyConsensusRound {
+  iteration: number;
+  proposals: BodyProviderProposal[];
+  agreed: boolean;
+  summary?: string;
+}
+
+export interface BodyConsensusSummary {
+  iterations: number;
+  max_iterations: number;
+  agreed: boolean;
+  providers: string[];
+  rounds: BodyConsensusRound[];
+}
+
 export interface BodyAnalyzeResponse {
   mode: 'day0' | 'short' | 'full';
   ai_mode?: AIMode;
@@ -534,6 +613,8 @@ export interface BodyAnalyzeResponse {
   metric: BodyMetric;
   analysis: BodyProgressAIResult;
   results?: BodyProviderAnalysis[];
+  consensus?: BodyConsensusSummary;
+  consensus_log_id?: number;
 }
 
 export interface ChatSession {
@@ -765,9 +846,77 @@ export interface ParsedNutritionPlan {
   carb_equivalents: ImportedCarbEquivalent[];
 }
 
+export interface PlanProviderProposal {
+  provider: string;
+  label: string;
+  model?: string;
+  kcal_target?: number;
+  protein_g_target?: number;
+  carbs_g_target?: number;
+  fat_g_target?: number;
+  templates_count: number;
+  carbs_count: number;
+  agreed: boolean;
+  consensus_comment?: string;
+  error?: string;
+}
+
+export interface PlanConsensusRound {
+  iteration: number;
+  proposals: PlanProviderProposal[];
+  agreed: boolean;
+  summary?: string;
+}
+
+export interface PlanConsensusSummary {
+  iterations: number;
+  max_iterations: number;
+  agreed: boolean;
+  providers: string[];
+  has_pdf: boolean;
+  rounds: PlanConsensusRound[];
+}
+
 export interface ParseNutritionPlanResponse {
   provider: string;
   plan: ParsedNutritionPlan;
+  consensus?: PlanConsensusSummary;
+  consensus_log_id?: number;
+}
+
+export type AIConsensusTaskType = 'meal' | 'body' | 'nutrition_plan';
+
+export interface AIConsensusLogListItem {
+  id: number;
+  task_type: AIConsensusTaskType;
+  ai_mode: string;
+  providers: string[];
+  iterations: number;
+  max_iterations: number;
+  agreed: boolean;
+  input_summary: string;
+  result_summary: string;
+  metadata?: {
+    usda_validation?: USDAValidationSummary;
+    has_pdf?: boolean;
+    pdf_filenames?: string[];
+    images_count?: number;
+    mode?: string;
+    recorded_at?: string;
+    [key: string]: unknown;
+  };
+  duration_ms: number;
+  created_at: string;
+}
+
+export interface AIConsensusLog extends AIConsensusLogListItem {
+  rounds: Array<MealConsensusRound | BodyConsensusRound | PlanConsensusRound>;
+  final_result: unknown;
+}
+
+export interface AIConsensusLogsResponse {
+  logs: AIConsensusLogListItem[];
+  total: number;
 }
 
 export interface ApplyNutritionPlanPayload {

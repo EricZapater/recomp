@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { FileUp, Loader2, Sparkles, Trash2, X } from 'lucide-react';
 import { applyNutritionPlan, parseNutritionPlan } from '../../api/nutrition';
 import type {
   ApplyNutritionPlanResult,
   MealType,
   ParsedNutritionPlan,
+  PlanConsensusSummary,
 } from '../../types/api';
 import { MEAL_TYPE_LABELS, MEAL_TYPE_ORDER } from '../../utils/dates';
 import { compressImageForUpload, formatFileSize } from '../../utils/image';
@@ -31,6 +33,8 @@ export function NutritionPlanImportModal({
 
   const [plan, setPlan] = useState<ParsedNutritionPlan | null>(null);
   const [providerLabel, setProviderLabel] = useState('');
+  const [consensus, setConsensus] = useState<PlanConsensusSummary | null>(null);
+  const [consensusLogId, setConsensusLogId] = useState<number | null>(null);
   const [updateTargets, setUpdateTargets] = useState(true);
   const [updateNotes, setUpdateNotes] = useState(true);
   const [replaceTemplates, setReplaceTemplates] = useState(false);
@@ -87,7 +91,15 @@ export function NutritionPlanImportModal({
       }
       const res = await parseNutritionPlan(fd);
       setPlan(res.plan);
-      setProviderLabel(res.provider === 'cloudflare' ? 'Cloudflare AI' : 'Gemini');
+      setConsensus(res.consensus ?? null);
+      setConsensusLogId(res.consensus_log_id ?? null);
+      setProviderLabel(
+        res.provider === 'consensus'
+          ? 'Consens IA'
+          : res.provider === 'cloudflare'
+            ? 'Cloudflare AI'
+            : 'Gemini',
+      );
       setUpdateTargets(res.plan.kcal_target >= 800);
       setUpdateNotes(Boolean(res.plan.nutritionist_notes.trim()));
     } catch (err) {
@@ -112,6 +124,8 @@ export function NutritionPlanImportModal({
       });
       await onApplied(res);
       setPlan(null);
+      setConsensus(null);
+      setConsensusLogId(null);
       setFiles([]);
       setRawText('');
       onClose();
@@ -207,22 +221,103 @@ export function NutritionPlanImportModal({
               {preparingFiles
                 ? 'Preparant fitxers...'
                 : parsing
-                  ? 'Extraient pauta amb la IA...'
+                  ? 'Acordant extracció de la pauta entre IAs...'
                   : 'Analitzar pauta amb IA'}
             </span>
           </button>
         </form>
       ) : (
         <form onSubmit={handleApply} className="max-h-[75dvh] space-y-4 overflow-y-auto pr-1">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Revisa les dades extretes ({providerLabel}) abans de desar-les:</span>
-            <button
-              type="button"
-              onClick={() => setPlan(null)}
-              className="font-medium text-emerald-400 hover:text-emerald-300"
-            >
-              Tornar enrere
-            </button>
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+              <span>Revisa les dades extretes ({providerLabel}) abans de desar-les:</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setPlan(null);
+                  setConsensus(null);
+                  setConsensusLogId(null);
+                }}
+                className="font-medium text-emerald-400 hover:text-emerald-300"
+              >
+                Tornar enrere
+              </button>
+            </div>
+
+            {consensus && (
+              <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-2.5 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        consensus.providers.length >= 2
+                          ? consensus.agreed
+                            ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30'
+                            : 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30'
+                          : 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30'
+                      }`}
+                    >
+                      {consensus.providers.length >= 2
+                        ? consensus.agreed
+                          ? `Acord IA (${consensus.iterations}/${consensus.max_iterations} rondes)`
+                          : `Consens reconciliat (${consensus.iterations}/${consensus.max_iterations})`
+                        : `${providerLabel} (1 IA)`}
+                    </span>
+                    {consensus.has_pdf && (
+                      <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                        PDF
+                      </span>
+                    )}
+                  </div>
+                  <Link
+                    to={consensusLogId ? `/ai-logs?log=${consensusLogId}` : '/ai-logs'}
+                    onClick={handleClose}
+                    className="text-[11px] font-medium text-emerald-400 hover:text-emerald-300"
+                  >
+                    Veure log →
+                  </Link>
+                </div>
+
+                {consensus.rounds && consensus.rounds.length > 0 && (
+                  <details className="pt-0.5">
+                    <summary className="cursor-pointer font-medium text-slate-300 hover:text-white">
+                      Veure procés d&apos;acord entre IAs ({consensus.rounds.length}{' '}
+                      {consensus.rounds.length === 1 ? 'ronda' : 'rondes'})
+                    </summary>
+                    <div className="mt-2 space-y-1.5">
+                      {consensus.rounds.map((round) => (
+                        <div key={round.iteration} className="space-y-1 rounded-lg bg-slate-900/80 p-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-200">Ronda {round.iteration}</span>
+                            <span className={round.agreed ? 'text-emerald-400' : 'text-slate-400'}>
+                              {round.agreed ? 'Convergit' : 'En revisió'}
+                            </span>
+                          </div>
+                          {round.summary && <p className="text-[10px] text-slate-400">{round.summary}</p>}
+                          {round.proposals.map((prop) => (
+                            <div key={`${round.iteration}-${prop.provider}`} className="rounded bg-slate-950/70 px-2 py-1 text-[10px]">
+                              <span className="font-semibold text-slate-200">{prop.label}:</span>{' '}
+                              {prop.error ? (
+                                <span className="text-rose-300">{prop.error}</span>
+                              ) : (
+                                <>
+                                  <span className="text-slate-300">
+                                    {prop.kcal_target} kcal · {prop.templates_count} plantilles · {prop.carbs_count} equiv.
+                                  </span>
+                                  {prop.consensus_comment && (
+                                    <p className="mt-0.5 italic text-slate-400">{prop.consensus_comment}</p>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Targets */}

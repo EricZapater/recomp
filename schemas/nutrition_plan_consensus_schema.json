@@ -1,0 +1,68 @@
+{
+  "type": "OBJECT",
+  "properties": {
+    "kcal_target": { "type": "INTEGER" },
+    "protein_g_target": { "type": "INTEGER" },
+    "carbs_g_target": { "type": "INTEGER" },
+    "fat_g_target": { "type": "INTEGER" },
+    "goal_summary": { "type": "STRING" },
+    "nutritionist_notes": { "type": "STRING" },
+    "meal_templates": {
+      "type": "ARRAY",
+      "items": {
+        "type": "OBJECT",
+        "properties": {
+          "meal_type": {
+            "type": "STRING",
+            "enum": ["breakfast", "lunch", "snack", "dinner", "other"]
+          },
+          "name": { "type": "STRING" },
+          "description": { "type": "STRING" },
+          "kcal": { "type": "INTEGER" },
+          "protein_g": { "type": "NUMBER" },
+          "carbs_g": { "type": "NUMBER" },
+          "fat_g": { "type": "NUMBER" }
+        },
+        "required": ["meal_type", "name", "description", "kcal", "protein_g", "carbs_g", "fat_g"]
+      }
+    },
+    "carb_equivalents": {
+      "type": "ARRAY",
+      "items": {
+        "type": "OBJECT",
+        "properties": {
+          "food": { "type": "STRING" },
+          "raw_g": { "type": "INTEGER" },
+          "cooked_g": { "type": "STRING" },
+          "visual": { "type": "STRING" }
+        },
+        "required": ["food", "raw_g", "cooked_g", "visual"]
+      }
+    },
+    "source_transcript": {
+      "type": "STRING",
+      "description": "Transcripció o resum fidel del text del PDF si s'ha adjuntat un PDF; cadena buida en cas contrari."
+    },
+    "agreed": {
+      "type": "BOOLEAN",
+      "description": "Cert si s'arriba a un acord amb la proposta de l'altra IA; fals en la primera ronda o si persisteixen discrepàncies."
+    },
+    "consensus_comment": {
+      "type": "STRING",
+      "description": "Explicació breu en català dels ajustos fets en la ronda de consens o confirmació de l'acord."
+    }
+  },
+  "required": [
+    "kcal_target",
+    "protein_g_target",
+    "carbs_g_target",
+    "fat_g_target",
+    "goal_summary",
+    "nutritionist_notes",
+    "meal_templates",
+    "carb_equivalents",
+    "source_transcript",
+    "agreed",
+    "consensus_comment"
+  ]
+}

@@ -13,3 +13,52 @@
     color: #f1f5f9;
   }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes rpg-float {
+    0%, 100% {
+      transform: translateY(0px);
+    }
+    50% {
+      transform: translateY(-3.5px);
+    }
+  }
+
+  @keyframes rpg-aura-pulse {
+    0%, 100% {
+      opacity: 0.72;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1.03);
+    }
+  }
+
+  @keyframes rpg-flame-flicker {
+    0%, 100% {
+      opacity: 0.85;
+      transform: scaleY(1);
+    }
+    50% {
+      opacity: 1;
+      transform: scaleY(1.12);
+    }
+  }
+
+  .rpg-avatar-float {
+    animation: rpg-float 3.6s ease-in-out infinite;
+  }
+
+  .rpg-avatar-aura {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: rpg-aura-pulse 3.2s ease-in-out infinite;
+  }
+
+  .rpg-avatar-flame {
+    transform-box: fill-box;
+    transform-origin: center bottom;
+    animation: rpg-flame-flicker 1.8s ease-in-out infinite;
+  }
+}

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppLayout } from './components/AppLayout';
+import { AIConsensusLogsPage } from './pages/AIConsensusLogsPage';
 import { AdminUsersPage } from './pages/AdminUsersPage';
 import { CoachPage } from './pages/CoachPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -50,6 +51,7 @@ export function App() {
           <Route path="/rpg" element={<GamificationPage />} />
           <Route path="/coach" element={<CoachPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/ai-logs" element={<AIConsensusLogsPage />} />
           <Route
             path="/admin/users"
             element={user.role === 'master' ? <AdminUsersPage /> : <Navigate to="/" replace />}

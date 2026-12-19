@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { Camera, Scale, Sparkles, Trash2 } from 'lucide-react';
 import {
   analyzeBodyProgress,
@@ -268,7 +269,7 @@ export function ProgressPage() {
             disabled={analyzing || frontPhotoProcessing || sidePhotoProcessing || (!frontFile && !sideFile)}
             className="min-h-[44px] w-full rounded-xl bg-emerald-500 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
           >
-            {analyzing ? 'Pujant i analitzant amb IA...' : 'Analitzar composició corporal'}
+            {analyzing ? 'Acordant valoració corporal entre IAs...' : 'Analitzar composició corporal'}
           </button>
         </form>
       )}
@@ -281,84 +282,186 @@ export function ProgressPage() {
             </span>
           </div>
 
-          {(() => {
-            const providerResults: BodyProviderAnalysis[] =
-              latestAnalysis.results && latestAnalysis.results.length > 0
-                ? latestAnalysis.results
-                : [
-                    {
-                      provider: latestAnalysis.provider || 'gemini',
-                      label: latestAnalysis.provider === 'cloudflare' ? 'Cloudflare AI' : 'Gemini',
-                      analysis: latestAnalysis.analysis,
-                    },
-                  ];
-            const validCount = providerResults.filter((r) => Boolean(r.analysis)).length;
+          {latestAnalysis.consensus ? (
+            (() => {
+              const consensus = latestAnalysis.consensus;
+              const an = latestAnalysis.analysis;
+              const providerCount = consensus.providers.length;
+              const singleLabel =
+                consensus.providers[0] === 'cloudflare' ? 'Cloudflare AI' : 'Gemini';
+              const badgeCls =
+                providerCount >= 2
+                  ? consensus.agreed
+                    ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30'
+                    : 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30'
+                  : 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30';
+              const badgeText =
+                providerCount >= 2
+                  ? consensus.agreed
+                    ? `Acord IA (${consensus.iterations}/${consensus.max_iterations} rondes)`
+                    : `Consens reconciliat (${consensus.iterations}/${consensus.max_iterations})`
+                  : `${singleLabel} (1 IA)`;
 
-            return (
-              <div className="space-y-3">
-                {providerResults.map((pr) => {
-                  const isCF = pr.provider === 'cloudflare';
-                  const badgeCls = isCF
-                    ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30'
-                    : 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30';
-                  const isSelected = selectedProvider === pr.provider;
-
-                  if (pr.error || !pr.analysis) {
-                    return (
-                      <div
-                        key={pr.provider}
-                        className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200"
-                      >
-                        <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeCls}`}>
-                          {pr.label}
-                        </span>
-                        <p className="mt-1.5">{pr.error || 'Sense resposta'}</p>
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div
-                      key={pr.provider}
-                      className={`space-y-2 rounded-xl border p-3.5 ${
-                        isSelected
-                          ? 'border-emerald-500/50 bg-slate-950/90'
-                          : 'border-slate-800 bg-slate-950/60'
-                      }`}
+              return (
+                <div className="space-y-3 rounded-xl border border-emerald-500/50 bg-slate-950/90 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeCls}`}>
+                        {badgeText}
+                      </span>
+                      <span className="text-sm font-bold text-white">
+                        {an.estimated_body_fat_pct}% ({an.body_fat_range})
+                      </span>
+                    </div>
+                    <Link
+                      to={latestAnalysis.consensus_log_id ? `/ai-logs?log=${latestAnalysis.consensus_log_id}` : '/ai-logs'}
+                      className="text-[11px] font-medium text-emerald-400 hover:text-emerald-300"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                      Veure log →
+                    </Link>
+                  </div>
+
+                  <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-200">
+                    {an.report_markdown}
+                  </pre>
+
+                  {consensus.rounds && consensus.rounds.length > 0 && (
+                    <details className="rounded-lg border border-slate-800 bg-slate-900/60 p-2.5 text-[11px]">
+                      <summary className="cursor-pointer font-semibold text-slate-300 hover:text-white">
+                        Veure procés d&apos;acord entre IAs ({consensus.rounds.length}{' '}
+                        {consensus.rounds.length === 1 ? 'ronda' : 'rondes'})
+                      </summary>
+                      <div className="mt-2.5 space-y-2">
+                        {consensus.rounds.map((round) => (
+                          <div key={round.iteration} className="space-y-1.5 border-t border-slate-800 pt-2 first:border-t-0 first:pt-0">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-slate-200">Ronda {round.iteration}</span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                  round.agreed ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-800 text-slate-400'
+                                }`}
+                              >
+                                {round.agreed ? 'Convergit' : 'En revisió'}
+                              </span>
+                            </div>
+                            {round.summary && <p className="text-[10px] text-slate-400">{round.summary}</p>}
+                            <div className="space-y-1.5">
+                              {round.proposals.map((prop) => (
+                                <div key={`${round.iteration}-${prop.provider}`} className="rounded-lg bg-slate-950/70 p-2">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span
+                                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                                        prop.provider === 'cloudflare'
+                                          ? 'bg-amber-500/15 text-amber-300'
+                                          : 'bg-sky-500/15 text-sky-300'
+                                      }`}
+                                    >
+                                      {prop.label}
+                                    </span>
+                                    {prop.error ? (
+                                      <span className="text-[10px] text-rose-300">Error</span>
+                                    ) : (
+                                      <span className="text-[10px] font-medium text-slate-200">
+                                        {prop.estimated_body_fat_pct}% ({prop.body_fat_range})
+                                      </span>
+                                    )}
+                                  </div>
+                                  {prop.error ? (
+                                    <p className="mt-1 text-[10px] text-rose-200">{prop.error}</p>
+                                  ) : prop.consensus_comment ? (
+                                    <p className="mt-1 text-[10px] italic text-slate-300">{prop.consensus_comment}</p>
+                                  ) : null}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                </div>
+              );
+            })()
+          ) : (
+            (() => {
+              const providerResults: BodyProviderAnalysis[] =
+                latestAnalysis.results && latestAnalysis.results.length > 0
+                  ? latestAnalysis.results
+                  : [
+                      {
+                        provider: latestAnalysis.provider || 'gemini',
+                        label: latestAnalysis.provider === 'cloudflare' ? 'Cloudflare AI' : 'Gemini',
+                        analysis: latestAnalysis.analysis,
+                      },
+                    ];
+              const validCount = providerResults.filter((r) => Boolean(r.analysis)).length;
+
+              return (
+                <div className="space-y-3">
+                  {providerResults.map((pr) => {
+                    const isCF = pr.provider === 'cloudflare';
+                    const badgeCls = isCF
+                      ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30'
+                      : 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30';
+                    const isSelected = selectedProvider === pr.provider;
+
+                    if (pr.error || !pr.analysis) {
+                      return (
+                        <div
+                          key={pr.provider}
+                          className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200"
+                        >
                           <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeCls}`}>
                             {pr.label}
                           </span>
-                          <span className="text-sm font-bold text-white">
-                            {pr.analysis.estimated_body_fat_pct}% ({pr.analysis.body_fat_range})
-                          </span>
+                          <p className="mt-1.5">{pr.error || 'Sense resposta'}</p>
                         </div>
-                        {validCount >= 2 && (
-                          <button
-                            type="button"
-                            disabled={savingChoice}
-                            onClick={() => void handleUseProviderBodyEstimate(pr)}
-                            className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-50 ${
-                              isSelected
-                                ? 'bg-emerald-500 text-slate-950'
-                                : 'border border-slate-700 bg-slate-900 text-slate-200 hover:border-emerald-500/50'
-                            }`}
-                          >
-                            {isSelected ? 'Principal' : 'Desar aquesta com a principal'}
-                          </button>
-                        )}
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={pr.provider}
+                        className={`space-y-2 rounded-xl border p-3.5 ${
+                          isSelected
+                            ? 'border-emerald-500/50 bg-slate-950/90'
+                            : 'border-slate-800 bg-slate-950/60'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeCls}`}>
+                              {pr.label}
+                            </span>
+                            <span className="text-sm font-bold text-white">
+                              {pr.analysis.estimated_body_fat_pct}% ({pr.analysis.body_fat_range})
+                            </span>
+                          </div>
+                          {validCount >= 2 && (
+                            <button
+                              type="button"
+                              disabled={savingChoice}
+                              onClick={() => void handleUseProviderBodyEstimate(pr)}
+                              className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-50 ${
+                                isSelected
+                                  ? 'bg-emerald-500 text-slate-950'
+                                  : 'border border-slate-700 bg-slate-900 text-slate-200 hover:border-emerald-500/50'
+                              }`}
+                            >
+                              {isSelected ? 'Principal' : 'Desar aquesta com a principal'}
+                            </button>
+                          )}
+                        </div>
+                        <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-200">
+                          {pr.analysis.report_markdown}
+                        </pre>
                       </div>
-                      <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-200">
-                        {pr.analysis.report_markdown}
-                      </pre>
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          })()}
+                    );
+                  })}
+                </div>
+              );
+            })()
+          )}
         </section>
       )}
 

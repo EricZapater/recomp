@@ -1,0 +1,26 @@
+{
+  "type": "OBJECT",
+  "properties": {
+    "estimated_body_fat_pct": {
+      "type": "NUMBER",
+      "description": "Estimació central realista del percentatge de greix corporal actual (ex: 28.5)."
+    },
+    "body_fat_range": {
+      "type": "STRING",
+      "description": "Forquilla realista amb marge aproximat de ±2% (ex: \"26.5% - 30.5%\")."
+    },
+    "report_markdown": {
+      "type": "STRING",
+      "description": "Informe tècnic complet en català i format Markdown net, directe i estructurat amb l'anàlisi visual, coherència amb dades numèriques i recomanacions."
+    },
+    "agreed": {
+      "type": "BOOLEAN",
+      "description": "Cert si s'arriba a un acord amb la valoració de l'altra IA; fals en la primera ronda o si persisteixen discrepàncies rellevants."
+    },
+    "consensus_comment": {
+      "type": "STRING",
+      "description": "Explicació breu en català dels ajustos fets en la ronda de consens o confirmació de l'acord."
+    }
+  },
+  "required": ["estimated_body_fat_pct", "body_fat_range", "report_markdown", "agreed", "consensus_comment"]
+}

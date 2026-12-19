@@ -9,4 +9,6 @@ Instruccions estrictes:
 - A `goal_summary`, resumeix breument l'objectiu principal si consta al document (sinó cadena buida).
 - Redacta tots els textos (`name`, `description`, `nutritionist_notes`, `goal_summary`) en català clar i concís.
 - MAI inventis opcions o restriccions que no apareguin al material aportat.
-- Respon EXCLUSIVAMENT amb el JSON que compleix l'esquema proporcionat.
+- Si s'adjunta un document PDF, inclou a `source_transcript` una transcripció/resum fidel en text pla de tots els menús, gramatges, objectius, equivalències i normes del PDF perquè una segona IA pugui auditar l'extracció; si no hi ha PDF, deixa `source_transcript` com a cadena buida `""`.
+- En aquesta extracció inicial, posa sempre `agreed` a `false` i `consensus_comment` a `""`.
+- Respon EXCLUSIVAMENT amb el JSON que compleix l'esquema proporcionat (`schemas/nutrition_plan_consensus_schema.json`).

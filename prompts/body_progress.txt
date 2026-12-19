@@ -14,4 +14,4 @@ Analitza de manera objectiva, tècnica i sense adulacions gratuïtes:
 4. Coherència entre les dades de bàscula/cinta, el rendiment de força i el canvi visual.
 5. Recomanació d'ajust calòric o d'entrenament si el ritme s'ha estancat (>2 setmanes sense baixar cintura ni pes mitjà).
 
-Respon EXCLUSIVAMENT seguint l'esquema JSON proporcionat (`schemas/body_progress_schema.json`). Tots els textos han d'estar en català i el camp `report_markdown` ha de fer servir Markdown net, directe i estructurat.
+Respon EXCLUSIVAMENT seguint l'esquema JSON proporcionat (`schemas/body_progress_consensus_schema.json`). Tots els textos han d'estar en català i el camp `report_markdown` ha de fer servir Markdown net, directe i estructurat. En aquesta valoració inicial, posa sempre `agreed` a `false` i `consensus_comment` a `""`.

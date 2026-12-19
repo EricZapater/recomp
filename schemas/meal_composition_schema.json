@@ -1,0 +1,53 @@
+{
+  "type": "OBJECT",
+  "properties": {
+    "meal_summary": {
+      "type": "STRING",
+      "description": "Resum curt de l'àpat detectat en 1 frase en català (ex: Pit de pollastre a la planxa amb arròs blanc i bròquil)."
+    },
+    "items": {
+      "type": "ARRAY",
+      "description": "Llista desglossada d'ingredients detectats amb consulta per a USDA i macros de reserva.",
+      "items": {
+        "type": "OBJECT",
+        "properties": {
+          "name": {
+            "type": "STRING",
+            "description": "Nom de l'ingredient en català."
+          },
+          "usda_query": {
+            "type": "STRING",
+            "description": "Consulta genèrica en anglès per a USDA FoodData Central incloent l'estat de preparació (ex: chicken breast grilled cooked)."
+          },
+          "estimated_grams": {
+            "type": "INTEGER",
+            "description": "Pes estimat en grams en cuit o llest per consumir."
+          },
+          "kcal": { "type": "INTEGER" },
+          "protein_g": { "type": "NUMBER" },
+          "carbs_g": { "type": "NUMBER" },
+          "fat_g": { "type": "NUMBER" }
+        },
+        "required": ["name", "usda_query", "estimated_grams", "kcal", "protein_g", "carbs_g", "fat_g"]
+      }
+    },
+    "confidence": {
+      "type": "STRING",
+      "enum": ["low", "medium", "high"],
+      "description": "Nivell de confiança segons la claredat de la foto i si hi ha descripció textual."
+    },
+    "notes": {
+      "type": "STRING",
+      "description": "Observacions en català sobre assumptes aplicats (ex: oli afegit estimat, dubtes amb salses)."
+    },
+    "agreed": {
+      "type": "BOOLEAN",
+      "description": "Cert si s'arriba a un acord amb la proposta de l'altra IA; fals en la primera ronda o si persisteixen discrepàncies."
+    },
+    "consensus_comment": {
+      "type": "STRING",
+      "description": "Explicació breu en català dels ajustos fets en la ronda de consens o confirmació de l'acord."
+    }
+  },
+  "required": ["meal_summary", "items", "confidence", "notes", "agreed", "consensus_comment"]
+}

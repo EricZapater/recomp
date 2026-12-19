@@ -34,7 +34,9 @@ type Config struct {
 	CloudflareMealModel     string
 	CloudflareProgressModel string
 	CloudflareCoachModel    string
-	GarminWorkerURL    string
+	USDAAPIKey              string
+	USDAAPIBaseURL          string
+	GarminWorkerURL         string
 	GarminWorkerSecret string
 	R2AccessKeyID      string
 	R2SecretAccessKey  string
@@ -81,6 +83,10 @@ func Load() *Config {
 		log.Println("Avís: APP_ENCRYPTION_KEY no definit; derivant clau de xifrat de JWT_SECRET.")
 	}
 
+	if strings.TrimSpace(os.Getenv("USDA_API_KEY")) == "" {
+		log.Println("Avís: USDA_API_KEY no definit; s'usarà DEMO_KEY per a FoodData Central (límit estricte de peticions).")
+	}
+
 	return &Config{
 		Port:                envOr("PORT", "8080"),
 		GinMode:             envOr("GIN_MODE", "debug"),
@@ -107,7 +113,9 @@ func Load() *Config {
 		CloudflareMealModel:     envOr("CLOUDFLARE_MEAL_MODEL", "@cf/meta/llama-4-scout-17b-16e-instruct"),
 		CloudflareProgressModel: envOr("CLOUDFLARE_PROGRESS_MODEL", "@cf/meta/llama-4-scout-17b-16e-instruct"),
 		CloudflareCoachModel:    envOr("CLOUDFLARE_COACH_MODEL", "@cf/meta/llama-4-scout-17b-16e-instruct"),
-		GarminWorkerURL:     envOr("GARMIN_WORKER_URL", "http://recomp-garmin-worker:8001"),
+		USDAAPIKey:              envOr("USDA_API_KEY", "DEMO_KEY"),
+		USDAAPIBaseURL:          envOr("USDA_API_BASE_URL", "https://api.nal.usda.gov/fdc/v1"),
+		GarminWorkerURL:         envOr("GARMIN_WORKER_URL", "http://recomp-garmin-worker:8001"),
 		GarminWorkerSecret:  strings.TrimSpace(os.Getenv("GARMIN_WORKER_SECRET")),
 		R2AccessKeyID:       strings.TrimSpace(os.Getenv("R2_ACCESS_KEY_ID")),
 		R2SecretAccessKey:   strings.TrimSpace(os.Getenv("R2_SECRET_ACCESS_KEY")),

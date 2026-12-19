@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -79,10 +80,12 @@ type DailyMealsResponse struct {
 
 // Service implements business rules for nutrition tracking.
 type Service struct {
-	repo      *Repository
-	storage   *storage.Storage
-	aiRouter  *ai.Router
-	assetsDir string
+	repo          *Repository
+	storage       *storage.Storage
+	aiRouter      *ai.Router
+	usdaClient    *USDAClient
+	consensusLogs ai.ConsensusLogRecorder
+	assetsDir     string
 }
 
 // NewService creates a nutrition Service.
@@ -94,6 +97,25 @@ func NewService(repo *Repository, st *storage.Storage) *Service {
 func (s *Service) ConfigureAI(router *ai.Router, assetsDir string) {
 	s.aiRouter = router
 	s.assetsDir = assetsDir
+}
+
+// ConfigureUSDA attaches the USDA FoodData Central API client for macro validation.
+func (s *Service) ConfigureUSDA(client *USDAClient) {
+	s.usdaClient = client
+}
+
+// ConfigureConsensusLogs attaches persistent per-user AI consensus logging.
+func (s *Service) ConfigureConsensusLogs(store ai.ConsensusLogRecorder) {
+	s.consensusLogs = store
+}
+
+func truncateSummary(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return string(runes[:maxRunes]) + "..."
 }
 
 func validateMacros(kcal int, p, c, f float64) error {
@@ -384,6 +406,7 @@ func (s *Service) AnalyzeMeal(ctx context.Context, userID, description, mealType
 	if s.aiRouter == nil {
 		return nil, gemini.ErrNotConfigured
 	}
+	startedAt := time.Now()
 	aiMode := ai.NormalizeMode(s.repo.GetUserAIMode(ctx, userID))
 	if _, err := s.aiRouter.ResolveProviders(aiMode); err != nil {
 		return nil, err
@@ -421,52 +444,65 @@ func (s *Service) AnalyzeMeal(ctx context.Context, userID, description, mealType
 		parts = append(parts, gemini.NewImagePart("image/jpeg", jpegBytes))
 	}
 
-	promptBytes, err := os.ReadFile(filepath.Join(s.assetsDir, "prompts", "meal_analyzer.txt"))
+	compositionPromptBytes, err := os.ReadFile(filepath.Join(s.assetsDir, "prompts", "meal_composition.txt"))
 	if err != nil {
-		return nil, fmt.Errorf("error carregant prompt meal_analyzer.txt: %w", err)
+		return nil, fmt.Errorf("error carregant prompt meal_composition.txt: %w", err)
 	}
-	schemaBytes, err := os.ReadFile(filepath.Join(s.assetsDir, "schemas", "meal_analysis_schema.json"))
+	consensusPromptBytes, err := os.ReadFile(filepath.Join(s.assetsDir, "prompts", "meal_consensus.txt"))
 	if err != nil {
-		return nil, fmt.Errorf("error carregant esquema meal_analysis_schema.json: %w", err)
+		return nil, fmt.Errorf("error carregant prompt meal_consensus.txt: %w", err)
+	}
+	schemaBytes, err := os.ReadFile(filepath.Join(s.assetsDir, "schemas", "meal_composition_schema.json"))
+	if err != nil {
+		return nil, fmt.Errorf("error carregant esquema meal_composition_schema.json: %w", err)
 	}
 
-	outcomes, err := s.aiRouter.RunStructured(ctx, aiMode, "meal", string(promptBytes), parts, json.RawMessage(schemaBytes))
+	agreed, consensusSummary, err := s.runMealConsensus(
+		ctx,
+		aiMode,
+		parts,
+		string(compositionPromptBytes),
+		string(consensusPromptBytes),
+		json.RawMessage(schemaBytes),
+	)
 	if err != nil {
 		return nil, err
 	}
 
-	results := make([]MealProviderAnalysis, 0, len(outcomes))
-	var primaryProvider string
-	var primaryAnalysis MealAnalysisResult
-	var primaryRaw json.RawMessage
-	hasPrimary := false
-
-	for _, out := range outcomes {
-		entry := MealProviderAnalysis{
-			Provider: out.Provider,
-			Label:    out.Label,
-			Model:    out.Model,
-			RawJSON:  out.RawJSON,
-			Error:    out.Error,
-		}
-		if out.Error == "" && len(out.RawJSON) > 0 {
-			var parsed MealAnalysisResult
-			if uErr := json.Unmarshal(out.RawJSON, &parsed); uErr != nil {
-				entry.Error = fmt.Sprintf("error parsejant resultat nutricional de %s: %v", out.Label, uErr)
-			} else {
-				entry.Analysis = &parsed
-				if !hasPrimary {
-					hasPrimary = true
-					primaryProvider = out.Provider
-					primaryAnalysis = parsed
-					primaryRaw = out.RawJSON
-				}
-			}
-		}
-		results = append(results, entry)
+	usdaClient := s.usdaClient
+	if usdaClient == nil {
+		usdaClient = NewUSDAClient("", "")
 	}
-	if !hasPrimary {
-		return nil, fmt.Errorf("cap proveïdor d'IA ha retornat un resultat nutricional vàlid")
+	validatedItems, totals, usdaSummary := usdaClient.ValidateItems(ctx, agreed.Items)
+
+	finalAnalysis := MealAnalysisResult{
+		MealSummary: agreed.MealSummary,
+		Items:       validatedItems,
+		Totals:      totals,
+		Confidence:  agreed.Confidence,
+		Notes:       agreed.Notes,
+	}
+
+	trace := struct {
+		Analysis       MealAnalysisResult    `json:"analysis"`
+		Consensus      MealConsensusSummary  `json:"consensus"`
+		USDAValidation USDAValidationSummary `json:"usda_validation"`
+	}{
+		Analysis:       finalAnalysis,
+		Consensus:      consensusSummary,
+		USDAValidation: usdaSummary,
+	}
+	rawJSONBytes, err := json.Marshal(trace)
+	if err != nil {
+		return nil, fmt.Errorf("error serialitzant traça d'anàlisi nutricional: %w", err)
+	}
+
+	providerLabel := "consensus"
+	if len(consensusSummary.Providers) == 1 {
+		providerLabel = consensusSummary.Providers[0]
+	}
+	if usdaSummary.ValidatedItems > 0 {
+		providerLabel += "+usda"
 	}
 
 	suggestedType := strings.TrimSpace(mealType)
@@ -476,15 +512,58 @@ func (s *Service) AnalyzeMeal(ctx context.Context, userID, description, mealType
 		suggestedType = SuggestMealType(time.Now().In(loc))
 	}
 
+	var consensusLogID *int64
+	if s.consensusLogs != nil {
+		var inputSummary string
+		switch {
+		case photoKeyPtr != nil && cleanDesc != "":
+			inputSummary = truncateSummary(fmt.Sprintf("Foto + \"%s\"", cleanDesc), 160)
+		case photoKeyPtr != nil || imageReader != nil:
+			inputSummary = "Foto de l'àpat"
+		default:
+			inputSummary = truncateSummary(fmt.Sprintf("\"%s\"", cleanDesc), 160)
+		}
+		resultSummary := fmt.Sprintf(
+			"%d kcal · %.1fP · %.1fC · %.1fG (USDA %d/%d)",
+			totals.Kcal, totals.ProteinG, totals.CarbsG, totals.FatG,
+			usdaSummary.ValidatedItems, usdaSummary.TotalItems,
+		)
+		logID, logErr := s.consensusLogs.Record(ctx, ai.ConsensusLogEntry{
+			UserID:        userID,
+			TaskType:      ai.ConsensusTaskMeal,
+			AIMode:        aiMode,
+			Providers:     consensusSummary.Providers,
+			Iterations:    consensusSummary.Iterations,
+			MaxIterations: consensusSummary.MaxIterations,
+			Agreed:        consensusSummary.Agreed,
+			InputSummary:  inputSummary,
+			ResultSummary: resultSummary,
+			Rounds:        consensusSummary.Rounds,
+			FinalResult:   finalAnalysis,
+			Metadata: map[string]any{
+				"usda_validation":     usdaSummary,
+				"suggested_meal_type": suggestedType,
+			},
+			DurationMS: int(time.Since(startedAt).Milliseconds()),
+		})
+		if logErr != nil {
+			log.Printf("error registrant log de consens d'àpat: %v", logErr)
+		} else if logID > 0 {
+			consensusLogID = &logID
+		}
+	}
+
 	return &AnalyzeMealResponse{
 		SuggestedMealType: suggestedType,
 		PhotoKey:          photoKeyPtr,
 		PhotoURL:          photoURLPtr,
 		AIMode:            aiMode,
-		Provider:          primaryProvider,
-		Analysis:          primaryAnalysis,
-		RawJSON:           primaryRaw,
-		Results:           results,
+		Provider:          providerLabel,
+		Analysis:          finalAnalysis,
+		RawJSON:           json.RawMessage(rawJSONBytes),
+		Consensus:         &consensusSummary,
+		USDAValidation:    &usdaSummary,
+		ConsensusLogID:    consensusLogID,
 	}, nil
 }
 

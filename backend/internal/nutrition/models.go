@@ -56,9 +56,25 @@ type Meal struct {
 	UpdatedAt       time.Time       `json:"updated_at"`
 }
 
-// MealAnalysisItem describes one food item detected by Gemini.
+// MealAnalysisItem describes one food item in the final analyzed meal.
 type MealAnalysisItem struct {
+	Name            string  `json:"name"`
+	USDAQuery       string  `json:"usda_query,omitempty"`
+	EstimatedGrams  int     `json:"estimated_grams"`
+	Kcal            int     `json:"kcal"`
+	ProteinG        float64 `json:"protein_g"`
+	CarbsG          float64 `json:"carbs_g"`
+	FatG            float64 `json:"fat_g"`
+	Source          string  `json:"source,omitempty"` // "usda" | "ai_fallback"
+	USDAFdcID       int     `json:"usda_fdc_id,omitempty"`
+	USDADescription string  `json:"usda_description,omitempty"`
+	USDADataType    string  `json:"usda_data_type,omitempty"`
+}
+
+// MealCompositionItem represents one ingredient proposed by an AI during composition/consensus rounds.
+type MealCompositionItem struct {
 	Name           string  `json:"name"`
+	USDAQuery      string  `json:"usda_query"`
 	EstimatedGrams int     `json:"estimated_grams"`
 	Kcal           int     `json:"kcal"`
 	ProteinG       float64 `json:"protein_g"`
@@ -66,7 +82,55 @@ type MealAnalysisItem struct {
 	FatG           float64 `json:"fat_g"`
 }
 
-// MealAnalysisResult mirrors schemas/meal_analysis_schema.json.
+// MealCompositionProposal mirrors schemas/meal_composition_schema.json.
+type MealCompositionProposal struct {
+	MealSummary      string                `json:"meal_summary"`
+	Items            []MealCompositionItem `json:"items"`
+	Confidence       string                `json:"confidence"`
+	Notes            string                `json:"notes"`
+	Agreed           bool                  `json:"agreed"`
+	ConsensusComment string                `json:"consensus_comment"`
+}
+
+// MealProviderProposal captures one AI provider's output within a consensus round.
+type MealProviderProposal struct {
+	Provider         string                `json:"provider"`
+	Label            string                `json:"label"`
+	Model            string                `json:"model,omitempty"`
+	MealSummary      string                `json:"meal_summary,omitempty"`
+	Items            []MealCompositionItem `json:"items,omitempty"`
+	Agreed           bool                  `json:"agreed"`
+	ConsensusComment string                `json:"consensus_comment,omitempty"`
+	Error            string                `json:"error,omitempty"`
+}
+
+// MealConsensusRound captures all provider proposals for one iteration of the debate loop.
+type MealConsensusRound struct {
+	Iteration int                    `json:"iteration"`
+	Proposals []MealProviderProposal `json:"proposals"`
+	Agreed    bool                   `json:"agreed"`
+	Summary   string                 `json:"summary,omitempty"`
+}
+
+// MealConsensusSummary summarizes the multi-AI negotiation process.
+type MealConsensusSummary struct {
+	Iterations    int                  `json:"iterations"`
+	MaxIterations int                  `json:"max_iterations"`
+	Agreed        bool                 `json:"agreed"`
+	Providers     []string             `json:"providers"`
+	Rounds        []MealConsensusRound `json:"rounds"`
+}
+
+// USDAValidationSummary reports how many items were validated via USDA FoodData Central.
+type USDAValidationSummary struct {
+	ValidatedItems int    `json:"validated_items"`
+	FallbackItems  int    `json:"fallback_items"`
+	TotalItems     int    `json:"total_items"`
+	UsingDemoKey   bool   `json:"using_demo_key,omitempty"`
+	Warning        string `json:"warning,omitempty"`
+}
+
+// MealAnalysisResult mirrors the final validated meal analysis.
 type MealAnalysisResult struct {
 	MealSummary string             `json:"meal_summary"`
 	Items       []MealAnalysisItem `json:"items"`
@@ -95,6 +159,9 @@ type AnalyzeMealResponse struct {
 	Analysis          MealAnalysisResult     `json:"analysis"`
 	RawJSON           json.RawMessage        `json:"raw_json"`
 	Results           []MealProviderAnalysis `json:"results,omitempty"`
+	Consensus         *MealConsensusSummary  `json:"consensus,omitempty"`
+	USDAValidation    *USDAValidationSummary `json:"usda_validation,omitempty"`
+	ConsensusLogID    *int64                 `json:"consensus_log_id,omitempty"`
 }
 
 // RecentMeal summarizes a deduplicated meal logged in recent days for 1-tap cloning.

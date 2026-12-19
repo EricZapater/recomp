@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,11 +33,17 @@ type UpsertMetricInput struct {
 
 // Service implements body metrics tracking and multi-provider visual progress analysis.
 type Service struct {
-	repo         *Repository
-	settingsRepo *settings.Repository
-	storage      *storage.Storage
-	aiRouter     *ai.Router
-	assetsDir    string
+	repo          *Repository
+	settingsRepo  *settings.Repository
+	storage       *storage.Storage
+	aiRouter      *ai.Router
+	consensusLogs ai.ConsensusLogRecorder
+	assetsDir     string
+}
+
+// ConfigureConsensusLogs attaches persistent per-user AI consensus logging.
+func (s *Service) ConfigureConsensusLogs(store ai.ConsensusLogRecorder) {
+	s.consensusLogs = store
 }
 
 // NewService creates a body Service.
@@ -190,6 +197,7 @@ func (s *Service) AnalyzeProgress(
 	if s.aiRouter == nil {
 		return nil, gemini.ErrNotConfigured
 	}
+	startedAt := time.Now()
 
 	userCfg, err := s.settingsRepo.GetSettings(ctx, userID)
 	if err != nil {
@@ -358,73 +366,81 @@ func (s *Service) AnalyzeProgress(
 	if err != nil {
 		return nil, fmt.Errorf("error carregant prompt body_progress.txt: %w", err)
 	}
-	schemaBytes, err := os.ReadFile(filepath.Join(s.assetsDir, "schemas", "body_progress_schema.json"))
+	consensusPromptBytes, err := os.ReadFile(filepath.Join(s.assetsDir, "prompts", "body_progress_consensus.txt"))
 	if err != nil {
-		return nil, fmt.Errorf("error carregant esquema body_progress_schema.json: %w", err)
+		return nil, fmt.Errorf("error carregant prompt body_progress_consensus.txt: %w", err)
+	}
+	schemaBytes, err := os.ReadFile(filepath.Join(s.assetsDir, "schemas", "body_progress_consensus_schema.json"))
+	if err != nil {
+		return nil, fmt.Errorf("error carregant esquema body_progress_consensus_schema.json: %w", err)
 	}
 
-	outcomes, err := s.aiRouter.RunStructured(ctx, aiMode, "progress", string(promptBytes), parts, json.RawMessage(schemaBytes))
+	finalRes, consensusSummary, err := s.runBodyConsensus(
+		ctx,
+		aiMode,
+		parts,
+		string(promptBytes),
+		string(consensusPromptBytes),
+		json.RawMessage(schemaBytes),
+	)
 	if err != nil {
 		return nil, err
 	}
 
-	results := make([]BodyProviderAnalysis, 0, len(outcomes))
-	var primaryProvider string
-	var primaryRes BodyProgressAIResult
-	hasPrimary := false
-	var combinedReports []string
-
-	for _, out := range outcomes {
-		entry := BodyProviderAnalysis{
-			Provider: out.Provider,
-			Label:    out.Label,
-			Model:    out.Model,
-			Error:    out.Error,
-		}
-		if out.Error == "" && len(out.RawJSON) > 0 {
-			var parsed BodyProgressAIResult
-			if uErr := json.Unmarshal(out.RawJSON, &parsed); uErr != nil {
-				entry.Error = fmt.Sprintf("error parsejant resposta visual de %s: %v", out.Label, uErr)
-			} else {
-				entry.Analysis = &parsed
-				if !hasPrimary {
-					hasPrimary = true
-					primaryProvider = out.Provider
-					primaryRes = parsed
-				}
-				combinedReports = append(combinedReports, fmt.Sprintf("### %s (%.1f%% · %s)\n%s", out.Label, parsed.EstimatedBodyFatPct, parsed.BodyFatRange, parsed.ReportMarkdown))
-			}
-		}
-		results = append(results, entry)
-	}
-	if !hasPrimary {
-		return nil, fmt.Errorf("cap proveïdor d'IA ha retornat un informe visual vàlid")
-	}
-
-	savedMarkdown := primaryRes.ReportMarkdown
-	if len(combinedReports) > 1 {
-		savedMarkdown = strings.Join(combinedReports, "\n\n---\n\n")
+	providerLabel := "consensus"
+	if len(consensusSummary.Providers) == 1 {
+		providerLabel = consensusSummary.Providers[0]
 	}
 
 	updated, err := s.repo.UpsertMetric(ctx, BodyMetric{
 		UserID:           userID,
 		RecordedAt:       normDate,
-		BodyFatEstPct:    &primaryRes.EstimatedBodyFatPct,
-		BodyFatRange:     &primaryRes.BodyFatRange,
-		AIVisualAnalysis: &savedMarkdown,
+		BodyFatEstPct:    &finalRes.EstimatedBodyFatPct,
+		BodyFatRange:     &finalRes.BodyFatRange,
+		AIVisualAnalysis: &finalRes.ReportMarkdown,
 	})
 	if err != nil {
 		return nil, err
 	}
 
+	var consensusLogID *int64
+	if s.consensusLogs != nil {
+		inputSummary := fmt.Sprintf("Revisió corporal %s (%s)", normDate, mode)
+		resultSummary := fmt.Sprintf("%.1f%% (%s)", finalRes.EstimatedBodyFatPct, finalRes.BodyFatRange)
+		logID, logErr := s.consensusLogs.Record(ctx, ai.ConsensusLogEntry{
+			UserID:        userID,
+			TaskType:      ai.ConsensusTaskBody,
+			AIMode:        aiMode,
+			Providers:     consensusSummary.Providers,
+			Iterations:    consensusSummary.Iterations,
+			MaxIterations: consensusSummary.MaxIterations,
+			Agreed:        consensusSummary.Agreed,
+			InputSummary:  inputSummary,
+			ResultSummary: resultSummary,
+			Rounds:        consensusSummary.Rounds,
+			FinalResult:   finalRes,
+			Metadata: map[string]any{
+				"mode":        mode,
+				"recorded_at": normDate,
+			},
+			DurationMS: int(time.Since(startedAt).Milliseconds()),
+		})
+		if logErr != nil {
+			log.Printf("error registrant log de consens corporal: %v", logErr)
+		} else if logID > 0 {
+			consensusLogID = &logID
+		}
+	}
+
 	list := []BodyMetric{*updated}
 	s.attachPresignedURLs(ctx, list)
 	return &BodyAnalyzeResponse{
-		Mode:     mode,
-		AIMode:   aiMode,
-		Provider: primaryProvider,
-		Metric:   &list[0],
-		Analysis: primaryRes,
-		Results:  results,
+		Mode:           mode,
+		AIMode:         aiMode,
+		Provider:       providerLabel,
+		Metric:         &list[0],
+		Analysis:       finalRes,
+		Consensus:      &consensusSummary,
+		ConsensusLogID: consensusLogID,
 	}, nil
 }

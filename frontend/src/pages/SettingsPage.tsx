@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Bell,
   BellOff,
@@ -908,11 +908,19 @@ export function SettingsPage() {
             onChange={(e) => setAiMode(e.target.value as AIMode)}
             className="min-h-[42px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white"
           >
-            <option value="dual">Dual: Gemini + Cloudflare alhora (una sota l&apos;altra)</option>
+            <option value="dual">Dual: Gemini + Cloudflare amb consens (màx. 3 rondes)</option>
             <option value="fallback">Automàtic: Gemini + fallback a Cloudflare si falla</option>
             <option value="gemini">Només Gemini</option>
             <option value="cloudflare">Només Cloudflare AI (Llama 4 Scout)</option>
           </select>
+          <div className="pt-1">
+            <Link
+              to="/ai-logs"
+              className="inline-flex min-h-[36px] items-center rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs font-medium text-emerald-300 transition hover:border-emerald-500/50 hover:bg-slate-900"
+            >
+              Veure logs de consens IA
+            </Link>
+          </div>
         </div>
 
         <button

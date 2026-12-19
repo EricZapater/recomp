@@ -51,6 +51,8 @@ func main() {
 	geminiClient := gemini.NewClient(cfg.GeminiAPIKey)
 	cfClient := ai.NewCloudflareClient(cfg.CloudflareAccountID, cfg.CloudflareAIAPIToken)
 	aiRouter := ai.NewRouter(geminiClient, cfClient, cfg)
+	consensusLogStore := ai.NewConsensusLogStore(conn)
+	consensusLogHandler := ai.NewConsensusLogHandler(consensusLogStore)
 
 	authRepo := auth.NewRepository(conn)
 	authService := auth.NewService(authRepo, cfg)
@@ -70,10 +72,14 @@ func main() {
 	nutritionRepo := nutrition.NewRepository(conn)
 	nutritionService := nutrition.NewService(nutritionRepo, st)
 	nutritionService.ConfigureAI(aiRouter, cfg.AssetsDir)
+	usdaClient := nutrition.NewUSDAClient(cfg.USDAAPIKey, cfg.USDAAPIBaseURL)
+	nutritionService.ConfigureUSDA(usdaClient)
+	nutritionService.ConfigureConsensusLogs(consensusLogStore)
 	nutritionHandler := nutrition.NewHandler(nutritionService)
 
 	bodyRepo := body.NewRepository(conn)
 	bodyService := body.NewService(bodyRepo, settingsRepo, st, aiRouter, cfg.AssetsDir)
+	bodyService.ConfigureConsensusLogs(consensusLogStore)
 	bodyHandler := body.NewHandler(bodyService)
 
 	dashboardRepo := dashboard.NewRepository(conn)
@@ -229,6 +235,10 @@ func main() {
 			protected.POST("/chat/morning-briefing", chatHandler.TriggerMorningBriefing)
 
 			protected.GET("/media/*key", mediaHandler.GetObject)
+
+			protected.GET("/ai/consensus-logs", consensusLogHandler.ListLogs)
+			protected.GET("/ai/consensus-logs/:id", consensusLogHandler.GetLog)
+			protected.DELETE("/ai/consensus-logs/:id", consensusLogHandler.DeleteLog)
 
 			protected.GET("/push/vapid-key", pushHandler.GetVAPIDKey)
 			protected.GET("/push/status", pushHandler.GetStatus)

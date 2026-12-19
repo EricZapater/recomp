@@ -19,6 +19,8 @@ import { fetchDashboard } from '../api/dashboard';
 import { fetchGamificationOverview } from '../api/gamification';
 import { upsertDailyActivity } from '../api/workouts';
 import { DateNavigator } from '../components/DateNavigator';
+import { loadAvatarAppearance } from '../components/gamification/avatarEvolution';
+import { RpgHeroAvatar } from '../components/gamification/RpgHeroAvatar';
 import { useAuthStore } from '../store/authStore';
 import type { DashboardData, GamificationOverview } from '../types/api';
 import { getTodayLocalISO, MEAL_TYPE_LABELS, toLocalTimeHHMM } from '../utils/dates';
@@ -374,47 +376,77 @@ export function DashboardPage() {
             </div>
           </section>
 
-          {/* Targeta compacta RPG */}
+          {/* Targeta compacta RPG amb Avatar */}
           {rpg && (
             <section className="space-y-3 rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/25 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Trophy className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                  <span className="rounded-full bg-emerald-500 px-2 py-0.5 text-[11px] font-bold text-slate-950">
-                    Nivell {rpg.level_progress.level} · {rpg.level_progress.rank}
-                  </span>
-                  <span className="text-xs font-medium text-sky-300">{rpg.archetype.name}</span>
-                </div>
-
+              <div className="flex items-center gap-3">
                 <Link
                   to="/rpg"
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 hover:text-emerald-300"
+                  aria-label="Obrir el meu heroi RPG"
+                  className="shrink-0 rounded-xl border border-slate-800/80 bg-slate-950/70 p-1 transition hover:border-emerald-500/50"
                 >
-                  Obrir RPG <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </Link>
-              </div>
-
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-[11px] tabular-nums">
-                  <span className="inline-flex items-center gap-3 text-slate-300">
-                    <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
-                      <Coins className="h-3.5 w-3.5" aria-hidden="true" />
-                      {rpg.profile.rc_balance} RC
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-orange-300 font-semibold">
-                      <Flame className="h-3.5 w-3.5" aria-hidden="true" />
-                      {rpg.profile.tracking_streak}d
-                    </span>
-                  </span>
-                  <span className="text-emerald-300 font-medium">
-                    {rpg.level_progress.current_level_xp} / {rpg.level_progress.next_level_xp} XP
-                  </span>
-                </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
-                  <div
-                    className="h-full rounded-full bg-emerald-500 transition-all duration-300"
-                    style={{ width: `${rpg.level_progress.progress_pct}%` }}
+                  <RpgHeroAvatar
+                    compact
+                    appearance={loadAvatarAppearance(user?.id)}
+                    stats={{
+                      level: rpg.level_progress.level,
+                      rank: rpg.level_progress.rank,
+                      archetypeCode: rpg.archetype.code,
+                      archetypeName: rpg.archetype.name,
+                      hybridBonus: rpg.archetype.hybrid_bonus,
+                      str: rpg.profile.str,
+                      end: rpg.profile.end,
+                      vit: rpg.profile.vit,
+                      rec: rpg.profile.rec,
+                      intScore: rpg.profile.int,
+                      streak: rpg.profile.tracking_streak,
+                      shields: rpg.profile.shields,
+                      flexDayToday: rpg.flex_day_today,
+                    }}
                   />
+                </Link>
+
+                <div className="min-w-0 flex-1 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Trophy className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                      <span className="rounded-full bg-emerald-500 px-2 py-0.5 text-[11px] font-bold text-slate-950">
+                        Nivell {rpg.level_progress.level} · {rpg.level_progress.rank}
+                      </span>
+                      <span className="text-xs font-medium text-sky-300">{rpg.archetype.name}</span>
+                    </div>
+
+                    <Link
+                      to="/rpg"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 hover:text-emerald-300"
+                    >
+                      Obrir RPG <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] tabular-nums">
+                      <span className="inline-flex items-center gap-3 text-slate-300">
+                        <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
+                          <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+                          {rpg.profile.rc_balance} RC
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-semibold text-orange-300">
+                          <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+                          {rpg.profile.tracking_streak}d
+                        </span>
+                      </span>
+                      <span className="font-medium text-emerald-300">
+                        {rpg.level_progress.current_level_xp} / {rpg.level_progress.next_level_xp} XP
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                        style={{ width: `${rpg.level_progress.progress_pct}%` }}
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
 
