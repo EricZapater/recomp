@@ -8,17 +8,21 @@ import (
 	"recomp/backend/internal/nutrition"
 	"recomp/backend/internal/settings"
 	"recomp/backend/internal/storage"
+	"recomp/backend/internal/workouts"
 )
 
 // DashboardTargets holds daily goals from user_settings.
 type DashboardTargets struct {
-	Kcal             int `json:"kcal"`
-	ProteinG         int `json:"protein_g"`
-	CarbsG           int `json:"carbs_g"`
-	FatG             int `json:"fat_g"`
-	Steps            int `json:"steps"`
-	StrengthSessions int `json:"strength_sessions"`
-	CardioSessions   int `json:"cardio_sessions"`
+	Kcal             int    `json:"kcal"`
+	ProteinG         int    `json:"protein_g"`
+	CarbsG           int    `json:"carbs_g"`
+	FatG             int    `json:"fat_g"`
+	Steps            int    `json:"steps"`
+	StrengthSessions int    `json:"strength_sessions"`
+	CardioSessions   int    `json:"cardio_sessions"`
+	DayMode          string `json:"day_mode,omitempty"`
+	Preset           string `json:"preset,omitempty"`
+	BaseKcal         int    `json:"base_kcal,omitempty"`
 }
 
 // DailyProgress aggregates consumed, remaining, and activity for one day.
@@ -40,13 +44,23 @@ type DashboardResponse struct {
 	Storage   string                 `json:"storage"`
 }
 
+type workoutPlanResolver interface {
+	ResolveTodayPlan(ctx context.Context, userID, dayOfWeek string) (*workouts.ResolvedTodayPlan, error)
+}
+
 // Service coordinates dashboard aggregation across settings, nutrition, workouts, and activity.
 type Service struct {
-	repo          *Repository
-	settingsRepo  *settings.Repository
-	nutritionRepo *nutrition.Repository
-	nutritionSvc  *nutrition.Service
-	storage       *storage.Storage
+	repo           *Repository
+	settingsRepo   *settings.Repository
+	nutritionRepo  *nutrition.Repository
+	nutritionSvc   *nutrition.Service
+	storage        *storage.Storage
+	workoutPlanner workoutPlanResolver
+}
+
+// ConfigureWorkoutPlanner attaches a Hevy-aware workout plan resolver for today's session.
+func (s *Service) ConfigureWorkoutPlanner(planner workoutPlanResolver) {
+	s.workoutPlanner = planner
 }
 
 // NewService creates a dashboard Service.
@@ -88,23 +102,64 @@ func (s *Service) GetDashboard(ctx context.Context, userID, dateStr string) (*Da
 	}
 	s.nutritionSvc.AttachPresignedPhotoURLs(ctx, meals)
 
-	consumed := nutrition.ComputeTotals(meals)
-	remaining := nutrition.MacroTotals{
-		Kcal:     userCfg.KcalTarget - consumed.Kcal,
-		ProteinG: math.Round((float64(userCfg.ProteinGTarget)-consumed.ProteinG)*10) / 10,
-		CarbsG:   math.Round((float64(userCfg.CarbsGTarget)-consumed.CarbsG)*10) / 10,
-		FatG:     math.Round((float64(userCfg.FatGTarget)-consumed.FatG)*10) / 10,
-	}
-
 	activity, err := s.repo.GetDailyActivity(ctx, userID, normDate)
 	if err != nil {
 		return nil, err
 	}
 
 	dayOfWeek := strings.ToLower(dayStart.Weekday().String())
-	plan, err := s.repo.GetDayWorkoutPlan(ctx, userID, dayOfWeek)
-	if err != nil {
-		return nil, err
+	var plan *PlannedWorkoutSummary
+	if s.workoutPlanner != nil {
+		resolved, rErr := s.workoutPlanner.ResolveTodayPlan(ctx, userID, dayOfWeek)
+		if rErr != nil {
+			return nil, rErr
+		}
+		if resolved != nil {
+			plan = &PlannedWorkoutSummary{
+				DayOfWeek:       resolved.DayOfWeek,
+				Name:            resolved.Name,
+				SessionType:     resolved.SessionType,
+				DurationMinutes: resolved.DurationMinutes,
+				DefaultRIR:      resolved.DefaultRIR,
+				ExercisesCount:  resolved.ExercisesCount,
+				Exercises:       resolved.Exercises,
+				SourceMode:      resolved.SourceMode,
+				SourceLabel:     resolved.SourceLabel,
+				RoutineID:       resolved.RoutineID,
+			}
+		}
+	} else {
+		plan, err = s.repo.GetDayWorkoutPlan(ctx, userID, dayOfWeek)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	effKcal := userCfg.KcalTarget
+	effProt := userCfg.ProteinGTarget
+	effCarbs := userCfg.CarbsGTarget
+	effFat := userCfg.FatGTarget
+	dayMode := "standard"
+	if userCfg.NutritionDayTargets.Enabled {
+		hasWorkoutToday, _ := s.repo.HasWorkoutOnDate(ctx, userID, dayStart, dayEnd)
+		isTrainingDay := hasWorkoutToday || (plan != nil && plan.SessionType != "rest")
+		if isTrainingDay {
+			dayMode = "training"
+			effKcal += userCfg.NutritionDayTargets.TrainingKcalDelta
+			effProt += userCfg.NutritionDayTargets.TrainingProteinDelta
+			effCarbs += userCfg.NutritionDayTargets.TrainingCarbsDelta
+			effFat += userCfg.NutritionDayTargets.TrainingFatDelta
+		} else {
+			dayMode = "rest"
+		}
+	}
+
+	consumed := nutrition.ComputeTotals(meals)
+	remaining := nutrition.MacroTotals{
+		Kcal:     effKcal - consumed.Kcal,
+		ProteinG: math.Round((float64(effProt)-consumed.ProteinG)*10) / 10,
+		CarbsG:   math.Round((float64(effCarbs)-consumed.CarbsG)*10) / 10,
+		FatG:     math.Round((float64(effFat)-consumed.FatG)*10) / 10,
 	}
 
 	weekly, err := s.repo.GetWeeklyAdherence(
@@ -133,13 +188,16 @@ func (s *Service) GetDashboard(ctx context.Context, userID, dateStr string) (*Da
 		Date:     normDate,
 		Timezone: userCfg.Timezone,
 		Targets: DashboardTargets{
-			Kcal:             userCfg.KcalTarget,
-			ProteinG:         userCfg.ProteinGTarget,
-			CarbsG:           userCfg.CarbsGTarget,
-			FatG:             userCfg.FatGTarget,
+			Kcal:             effKcal,
+			ProteinG:         effProt,
+			CarbsG:           effCarbs,
+			FatG:             effFat,
 			Steps:            userCfg.StepsTarget,
 			StrengthSessions: userCfg.StrengthSessionsTarget,
 			CardioSessions:   userCfg.CardioSessionsTarget,
+			DayMode:          dayMode,
+			Preset:           userCfg.NutritionDayTargets.Preset,
+			BaseKcal:         userCfg.KcalTarget,
 		},
 		Daily: DailyProgress{
 			Consumed:  consumed,

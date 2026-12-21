@@ -62,6 +62,7 @@ export function WorkoutsPage() {
 
   const [integrations, setIntegrations] = useState<IntegrationsStatus | null>(null);
   const [stepsTarget, setStepsTarget] = useState(7500);
+  const [cardioTarget, setCardioTarget] = useState(2);
   const [plan, setPlan] = useState<WorkoutPlanDay[]>([]);
   const [workouts, setWorkouts] = useState<Workout[]>([]);
   const [activity, setActivity] = useState<DailyActivity[]>([]);
@@ -97,6 +98,7 @@ export function WorkoutsPage() {
     setIntegrations(integ);
     setMfaRequired(integ.garmin_mfa_pending);
     setStepsTarget(cfg.steps_target);
+    setCardioTarget(cfg.cardio_sessions_target);
     setPlan(pl);
     setWorkouts(wk);
     setActivity(act);
@@ -554,12 +556,16 @@ export function WorkoutsPage() {
         <WorkoutPlanTab
           plan={plan}
           hevyConfigured={Boolean(integrations?.hevy_configured)}
+          cardioSessionsTarget={cardioTarget}
           onUpsertDay={handleUpsertDay}
           onDeleteDay={handleDeleteDay}
           onImportDefaults={handleImportPlanDefaults}
           onHevyImported={(updatedPlan) => {
             setPlan(updatedPlan);
             setFeedback({ type: 'ok', text: "Rutines d'Hevy importades al pla setmanal." });
+          }}
+          onRefreshPlan={async () => {
+            setPlan(await listWorkoutPlan());
           }}
         />
       ) : tab === 'history' ? (

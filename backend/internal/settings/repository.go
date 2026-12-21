@@ -22,6 +22,16 @@ type AIProvidersAvailable struct {
 	Cloudflare bool `json:"cloudflare"`
 }
 
+// NutritionDayTargets configures optional training-day vs rest-day macro deltas and preset label.
+type NutritionDayTargets struct {
+	Enabled              bool   `json:"enabled"`
+	Preset               string `json:"preset,omitempty"`
+	TrainingKcalDelta    int    `json:"training_kcal_delta"`
+	TrainingCarbsDelta   int    `json:"training_carbs_delta"`
+	TrainingProteinDelta int    `json:"training_protein_delta"`
+	TrainingFatDelta     int    `json:"training_fat_delta"`
+}
+
 // UserSettings mirrors the user_settings table.
 type UserSettings struct {
 	UserID                 string                `json:"user_id"`
@@ -36,6 +46,7 @@ type UserSettings struct {
 	ProteinGTarget         int                   `json:"protein_g_target"`
 	CarbsGTarget           int                   `json:"carbs_g_target"`
 	FatGTarget             int                   `json:"fat_g_target"`
+	NutritionDayTargets    NutritionDayTargets   `json:"nutrition_day_targets"`
 	StepsTarget            int                   `json:"steps_target"`
 	StrengthSessionsTarget int                   `json:"strength_sessions_target"`
 	CardioSessionsTarget   int                   `json:"cardio_sessions_target"`
@@ -106,12 +117,12 @@ func (r *Repository) GetSettings(ctx context.Context, userID string) (*UserSetti
 	var sex, goalSummary, pausedUntil, lbAlias, nutriNotes sql.NullString
 	var age, height sql.NullInt64
 	var initWeight, initFat sql.NullFloat64
-	var milestonesRaw, reminderConfigRaw []byte
+	var milestonesRaw, reminderConfigRaw, dayTargetsRaw []byte
 
 	err := r.db.QueryRowContext(ctx, `
 		SELECT user_id::text, sex, age, height_cm, initial_weight_kg, initial_body_fat_pct,
 		       goal_summary, milestones, kcal_target, protein_g_target, carbs_g_target,
-		       fat_g_target, steps_target, strength_sessions_target, cardio_sessions_target, timezone,
+		       fat_g_target, nutrition_day_targets, steps_target, strength_sessions_target, cardio_sessions_target, timezone,
 		       reminders_enabled, TO_CHAR(reminders_paused_until, 'YYYY-MM-DD'),
 		       reminder_config, ai_mode, leaderboard_opt_in, leaderboard_alias, nutritionist_notes, updated_at
 		FROM user_settings
@@ -120,7 +131,7 @@ func (r *Repository) GetSettings(ctx context.Context, userID string) (*UserSetti
 	).Scan(
 		&s.UserID, &sex, &age, &height, &initWeight, &initFat,
 		&goalSummary, &milestonesRaw, &s.KcalTarget, &s.ProteinGTarget, &s.CarbsGTarget,
-		&s.FatGTarget, &s.StepsTarget, &s.StrengthSessionsTarget, &s.CardioSessionsTarget, &s.Timezone,
+		&s.FatGTarget, &dayTargetsRaw, &s.StepsTarget, &s.StrengthSessionsTarget, &s.CardioSessionsTarget, &s.Timezone,
 		&s.RemindersEnabled, &pausedUntil, &reminderConfigRaw, &s.AIMode,
 		&s.LeaderboardOptIn, &lbAlias, &nutriNotes, &s.UpdatedAt,
 	)
@@ -166,12 +177,19 @@ func (r *Repository) GetSettings(ctx context.Context, userID string) (*UserSetti
 	} else {
 		s.ReminderConfig = json.RawMessage(`{}`)
 	}
+	if len(dayTargetsRaw) > 0 && string(dayTargetsRaw) != "{}" && string(dayTargetsRaw) != "null" {
+		_ = json.Unmarshal(dayTargetsRaw, &s.NutritionDayTargets)
+	}
 
 	return &s, nil
 }
 
 func (r *Repository) UpsertSettings(ctx context.Context, s *UserSettings) (*UserSettings, error) {
 	milestonesJSON, err := json.Marshal(s.Milestones)
+	if err != nil {
+		return nil, err
+	}
+	dayTargetsJSON, err := json.Marshal(s.NutritionDayTargets)
 	if err != nil {
 		return nil, err
 	}
@@ -189,15 +207,15 @@ func (r *Repository) UpsertSettings(ctx context.Context, s *UserSettings) (*User
 		INSERT INTO user_settings (
 			user_id, sex, age, height_cm, initial_weight_kg, initial_body_fat_pct,
 			goal_summary, milestones, kcal_target, protein_g_target, carbs_g_target,
-			fat_g_target, steps_target, strength_sessions_target, cardio_sessions_target, timezone,
+			fat_g_target, nutrition_day_targets, steps_target, strength_sessions_target, cardio_sessions_target, timezone,
 			reminders_enabled, reminders_paused_until, reminder_config, ai_mode,
 			leaderboard_opt_in, leaderboard_alias, nutritionist_notes, updated_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8, $9, $10, $11,
-			$12, $13, $14, $15, $16,
-			$17, NULLIF($18, '')::date, $19, $20,
-			$21, NULLIF(LEFT(TRIM(COALESCE($22, '')), 60), ''), NULLIF(TRIM(COALESCE($23, '')), ''), NOW()
+			$12, $13, $14, $15, $16, $17,
+			$18, NULLIF($19, '')::date, $20, $21,
+			$22, NULLIF(LEFT(TRIM(COALESCE($23, '')), 60), ''), NULLIF(TRIM(COALESCE($24, '')), ''), NOW()
 		)
 		ON CONFLICT (user_id) DO UPDATE SET
 			sex = EXCLUDED.sex,
@@ -211,6 +229,7 @@ func (r *Repository) UpsertSettings(ctx context.Context, s *UserSettings) (*User
 			protein_g_target = EXCLUDED.protein_g_target,
 			carbs_g_target = EXCLUDED.carbs_g_target,
 			fat_g_target = EXCLUDED.fat_g_target,
+			nutrition_day_targets = EXCLUDED.nutrition_day_targets,
 			steps_target = EXCLUDED.steps_target,
 			strength_sessions_target = EXCLUDED.strength_sessions_target,
 			cardio_sessions_target = EXCLUDED.cardio_sessions_target,
@@ -225,7 +244,7 @@ func (r *Repository) UpsertSettings(ctx context.Context, s *UserSettings) (*User
 			updated_at = NOW()`,
 		s.UserID, s.Sex, s.Age, s.HeightCM, s.InitialWeightKG, s.InitialBodyFatPct,
 		s.GoalSummary, milestonesJSON, s.KcalTarget, s.ProteinGTarget, s.CarbsGTarget,
-		s.FatGTarget, s.StepsTarget, s.StrengthSessionsTarget, s.CardioSessionsTarget, s.Timezone,
+		s.FatGTarget, dayTargetsJSON, s.StepsTarget, s.StrengthSessionsTarget, s.CardioSessionsTarget, s.Timezone,
 		s.RemindersEnabled, nullableDateString(s.RemindersPausedUntil), reminderConfig, aiMode,
 		s.LeaderboardOptIn, s.LeaderboardAlias, s.NutritionistNotes,
 	)
@@ -233,6 +252,42 @@ func (r *Repository) UpsertSettings(ctx context.Context, s *UserSettings) (*User
 		return nil, err
 	}
 	return r.GetSettings(ctx, s.UserID)
+}
+
+func (r *Repository) UpdateNutritionPlanSettings(
+	ctx context.Context,
+	userID string,
+	kcal, prot, carbs, fat int,
+	goalSummary, nutritionistNotes *string,
+	dayTargets NutritionDayTargets,
+) (*UserSettings, error) {
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO user_settings (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, userID); err != nil {
+		return nil, err
+	}
+	dayTargetsJSON, err := json.Marshal(dayTargets)
+	if err != nil {
+		return nil, err
+	}
+	_, err = r.db.ExecContext(ctx, `
+		UPDATE user_settings
+		SET kcal_target = $2,
+		    protein_g_target = $3,
+		    carbs_g_target = $4,
+		    fat_g_target = $5,
+		    goal_summary = CASE WHEN $6::boolean THEN NULLIF(TRIM(COALESCE($7, '')), '') ELSE goal_summary END,
+		    nutritionist_notes = CASE WHEN $8::boolean THEN NULLIF(TRIM(COALESCE($9, '')), '') ELSE nutritionist_notes END,
+		    nutrition_day_targets = $10,
+		    updated_at = NOW()
+		WHERE user_id = $1`,
+		userID, kcal, prot, carbs, fat,
+		goalSummary != nil, goalSummary,
+		nutritionistNotes != nil, nutritionistNotes,
+		dayTargetsJSON,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return r.GetSettings(ctx, userID)
 }
 
 func nullableDateString(p *string) string {

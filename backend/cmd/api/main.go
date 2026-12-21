@@ -92,6 +92,7 @@ func main() {
 	workoutsService := workouts.NewService(workoutsRepo, cipher, hevyClient, garminClient)
 	workoutsHandler := workouts.NewHandler(workoutsService)
 	workoutsHandler.SetAppBaseURL(cfg.AppBaseURL)
+	dashboardService.ConfigureWorkoutPlanner(workoutsService)
 
 	chatRepo := chat.NewRepository(conn)
 	chatToolExec := chat.NewToolExecutor(conn, settingsRepo, dashboardService, nutritionService, workoutsService, bodyRepo)
@@ -162,6 +163,7 @@ func main() {
 
 			protected.GET("/settings", settingsHandler.GetSettings)
 			protected.PUT("/settings", settingsHandler.UpdateSettings)
+			protected.PATCH("/settings/nutrition-plan", settingsHandler.UpdateNutritionPlan)
 			protected.POST("/settings/import-defaults", settingsHandler.ImportDefaults)
 
 			protected.GET("/integrations", settingsHandler.GetIntegrations)
@@ -225,8 +227,12 @@ func main() {
 			protected.GET("/daily-activity", workoutsHandler.ListDailyActivity)
 			protected.PUT("/daily-activity/:date", workoutsHandler.UpsertDailyActivity)
 			protected.GET("/workout-plan", workoutsHandler.ListWorkoutPlans)
+			protected.GET("/workout-plan/config", workoutsHandler.GetWorkoutPlanConfig)
+			protected.PUT("/workout-plan/config", workoutsHandler.SaveWorkoutPlanConfig)
+			protected.POST("/workout-plan/rotation/select", workoutsHandler.SelectRotationSession)
 			protected.PUT("/workout-plan/:day", workoutsHandler.UpsertWorkoutPlanDay)
 			protected.DELETE("/workout-plan/:day", workoutsHandler.DeleteWorkoutPlanDay)
+			protected.GET("/workouts/hevy-sources", workoutsHandler.DiscoverHevySources)
 			protected.GET("/workouts/hevy-routines", workoutsHandler.ListHevyRoutines)
 			protected.POST("/workouts/hevy-routines/import", workoutsHandler.ImportHevyRoutines)
 

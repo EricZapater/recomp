@@ -968,7 +968,7 @@ func (r *Repository) ListDailyActivity(ctx context.Context, userID string, days 
 
 func (r *Repository) ListWorkoutPlans(ctx context.Context, userID string) ([]WorkoutPlanDay, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, user_id::text, day_of_week, name, session_type, duration_minutes, default_rir, exercises, is_active, updated_at
+		SELECT id, user_id::text, day_of_week, name, session_type, duration_minutes, default_rir, exercises, hevy_routine_id, is_active, updated_at
 		FROM workout_plans
 		WHERE user_id = $1
 		ORDER BY CASE day_of_week
@@ -998,30 +998,57 @@ func (r *Repository) ListWorkoutPlans(ctx context.Context, userID string) ([]Wor
 	return items, rows.Err()
 }
 
+func (r *Repository) GetDayWorkoutPlanByWeekday(ctx context.Context, userID, dayOfWeek string) (*WorkoutPlanDay, error) {
+	row := r.db.QueryRowContext(ctx, `
+		SELECT id, user_id::text, day_of_week, name, session_type, duration_minutes, default_rir, exercises, hevy_routine_id, is_active, updated_at
+		FROM workout_plans
+		WHERE user_id = $1 AND day_of_week = $2 AND is_active = TRUE`,
+		userID, strings.ToLower(strings.TrimSpace(dayOfWeek)),
+	)
+	d, err := scanPlanDay(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
 func (r *Repository) UpsertWorkoutPlanDay(ctx context.Context, d WorkoutPlanDay) (*WorkoutPlanDay, error) {
 	exJSON, err := json.Marshal(d.Exercises)
 	if err != nil {
 		return nil, err
 	}
+	var hevyID any
+	if d.HevyRoutineID != nil && strings.TrimSpace(*d.HevyRoutineID) != "" {
+		hevyID = strings.TrimSpace(*d.HevyRoutineID)
+	}
 	row := r.db.QueryRowContext(ctx, `
-		INSERT INTO workout_plans (user_id, day_of_week, name, session_type, duration_minutes, default_rir, exercises, is_active, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+		INSERT INTO workout_plans (user_id, day_of_week, name, session_type, duration_minutes, default_rir, exercises, hevy_routine_id, is_active, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
 		ON CONFLICT (user_id, day_of_week) DO UPDATE SET
 			name = EXCLUDED.name,
 			session_type = EXCLUDED.session_type,
 			duration_minutes = EXCLUDED.duration_minutes,
 			default_rir = EXCLUDED.default_rir,
 			exercises = EXCLUDED.exercises,
+			hevy_routine_id = EXCLUDED.hevy_routine_id,
 			is_active = EXCLUDED.is_active,
 			updated_at = NOW()
-		RETURNING id, user_id::text, day_of_week, name, session_type, duration_minutes, default_rir, exercises, is_active, updated_at`,
-		d.UserID, strings.ToLower(d.DayOfWeek), d.Name, d.SessionType, d.DurationMinutes, d.DefaultRIR, exJSON, d.IsActive,
+		RETURNING id, user_id::text, day_of_week, name, session_type, duration_minutes, default_rir, exercises, hevy_routine_id, is_active, updated_at`,
+		d.UserID, strings.ToLower(d.DayOfWeek), d.Name, d.SessionType, d.DurationMinutes, d.DefaultRIR, exJSON, hevyID, d.IsActive,
 	)
 	saved, err := scanPlanDay(row)
 	if err != nil {
 		return nil, err
 	}
 	return &saved, nil
+}
+
+func (r *Repository) DeleteAllWorkoutPlans(ctx context.Context, userID string) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM workout_plans WHERE user_id = $1`, userID)
+	return err
 }
 
 func (r *Repository) DeleteWorkoutPlanDay(ctx context.Context, userID, dayOfWeek string) error {
@@ -1039,19 +1066,106 @@ func (r *Repository) DeleteWorkoutPlanDay(ctx context.Context, userID, dayOfWeek
 	return nil
 }
 
+func (r *Repository) GetWorkoutPlanConfig(ctx context.Context, userID string) (WorkoutPlanConfig, error) {
+	cfg := WorkoutPlanConfig{
+		Mode:              PlanModeManual,
+		AutoSyncExercises: true,
+	}
+	var raw []byte
+	err := r.db.QueryRowContext(ctx, `
+		SELECT workout_plan_config
+		FROM user_settings
+		WHERE user_id = $1`,
+		userID,
+	).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return cfg, nil
+	}
+	if err != nil {
+		return cfg, err
+	}
+	if len(raw) > 0 && string(raw) != "{}" && string(raw) != "null" {
+		if unErr := json.Unmarshal(raw, &cfg); unErr != nil {
+			return WorkoutPlanConfig{Mode: PlanModeManual, AutoSyncExercises: true}, nil
+		}
+	}
+	switch cfg.Mode {
+	case PlanModeHevyRotation, PlanModeHevyFixed, PlanModeManual:
+	default:
+		cfg.Mode = PlanModeManual
+	}
+	return cfg, nil
+}
+
+func (r *Repository) SaveWorkoutPlanConfig(ctx context.Context, userID string, cfg WorkoutPlanConfig) error {
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO user_settings (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, userID); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.ExecContext(ctx, `
+		UPDATE user_settings
+		SET workout_plan_config = $2,
+		    updated_at = NOW()
+		WHERE user_id = $1`,
+		userID, payload,
+	)
+	return err
+}
+
+func (r *Repository) ListRecentHevyWorkouts(ctx context.Context, userID string, since time.Time, limit int) ([]Workout, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 30
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT id, user_id::text, source, external_id, hevy_external_id, garmin_external_id,
+		       coros_external_id, health_connect_external_id, wearable_source,
+		       activity_type, started_at, ended_at, duration_minutes, title,
+		       total_volume_kg, avg_hr, calories_burned, raw_payload, garmin_payload,
+		       created_at, updated_at
+		FROM workouts
+		WHERE user_id = $1
+		  AND source IN ('hevy', 'merged')
+		  AND hevy_external_id IS NOT NULL
+		  AND started_at >= $2
+		ORDER BY started_at DESC
+		LIMIT $3`,
+		userID, since, limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := make([]Workout, 0)
+	for rows.Next() {
+		w, err := scanWorkout(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, w)
+	}
+	return items, rows.Err()
+}
+
 func scanPlanDay(s rowScanner) (WorkoutPlanDay, error) {
 	var d WorkoutPlanDay
-	var rir sql.NullString
+	var rir, hevyID sql.NullString
 	var exRaw []byte
 	err := s.Scan(
 		&d.ID, &d.UserID, &d.DayOfWeek, &d.Name, &d.SessionType,
-		&d.DurationMinutes, &rir, &exRaw, &d.IsActive, &d.UpdatedAt,
+		&d.DurationMinutes, &rir, &exRaw, &hevyID, &d.IsActive, &d.UpdatedAt,
 	)
 	if err != nil {
 		return d, err
 	}
 	if rir.Valid {
 		d.DefaultRIR = &rir.String
+	}
+	if hevyID.Valid && strings.TrimSpace(hevyID.String) != "" {
+		d.HevyRoutineID = &hevyID.String
 	}
 	d.Exercises = []WorkoutPlanExercise{}
 	if len(exRaw) > 0 {

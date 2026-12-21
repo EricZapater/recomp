@@ -43,6 +43,25 @@ export interface AIProvidersAvailable {
   cloudflare: boolean;
 }
 
+export interface NutritionDayTargets {
+  enabled: boolean;
+  preset?: string;
+  training_kcal_delta: number;
+  training_carbs_delta: number;
+  training_protein_delta: number;
+  training_fat_delta: number;
+}
+
+export interface UpdateNutritionPlanPayload {
+  kcal_target: number;
+  protein_g_target: number;
+  carbs_g_target: number;
+  fat_g_target: number;
+  goal_summary?: string | null;
+  nutritionist_notes?: string | null;
+  nutrition_day_targets: NutritionDayTargets;
+}
+
 export interface UserSettings {
   user_id: string;
   sex: string | null;
@@ -56,6 +75,7 @@ export interface UserSettings {
   protein_g_target: number;
   carbs_g_target: number;
   fat_g_target: number;
+  nutrition_day_targets?: NutritionDayTargets;
   steps_target: number;
   strength_sessions_target: number;
   cardio_sessions_target: number;
@@ -348,6 +368,9 @@ export interface DashboardData {
     steps: number;
     strength_sessions: number;
     cardio_sessions: number;
+    day_mode?: 'standard' | 'training' | 'rest';
+    preset?: string;
+    base_kcal?: number;
   };
   daily: {
     consumed: MacroTotals;
@@ -366,6 +389,9 @@ export interface DashboardData {
     duration_minutes: number;
     default_rir: string | null;
     exercises_count: number;
+    source_mode?: WorkoutPlanMode;
+    source_label?: string;
+    routine_id?: string;
   } | null;
   weekly: {
     week_start: string;
@@ -449,6 +475,9 @@ export interface WorkoutPlanExercise {
   rest_sec: number;
 }
 
+export type WorkoutPlanMode = 'hevy_rotation' | 'hevy_fixed' | 'manual';
+export type HevySourceType = 'folder' | 'my_routines' | 'recent_history';
+
 export interface WorkoutPlanDay {
   id: number;
   user_id: string;
@@ -458,6 +487,7 @@ export interface WorkoutPlanDay {
   duration_minutes: number;
   default_rir: string | null;
   exercises: WorkoutPlanExercise[];
+  hevy_routine_id?: string | null;
   is_active: boolean;
   updated_at: string;
 }
@@ -942,6 +972,7 @@ export interface ApplyNutritionPlanResult {
 export interface HevyRoutineSummary {
   id: string;
   title: string;
+  folder_id?: number | null;
   duration_minutes: number;
   exercises: WorkoutPlanExercise[];
 }
@@ -949,6 +980,55 @@ export interface HevyRoutineSummary {
 export interface ImportHevyRoutineAssignment {
   day_of_week: DayOfWeek;
   title: string;
+  session_type?: SessionType;
   duration_minutes: number;
   exercises: WorkoutPlanExercise[];
+  hevy_routine_id?: string | null;
+}
+
+export interface WorkoutPlanConfig {
+  mode: WorkoutPlanMode;
+  hevy_source_type?: HevySourceType;
+  hevy_folder_id?: number | null;
+  hevy_source_label?: string;
+  rotation_order?: string[];
+  rotation_override_id?: string;
+  rotation_override_set_at?: string | null;
+  auto_sync_exercises: boolean;
+  cached_routines?: HevyRoutineSummary[];
+  last_synced_at?: string | null;
+}
+
+export interface HevyDetectedSource {
+  key: string;
+  source_type: HevySourceType;
+  folder_id?: number | null;
+  name: string;
+  bucket_label: string;
+  recent_sessions_14d: number;
+  recommended: boolean;
+  routines: HevyRoutineSummary[];
+}
+
+export interface HevyDiscoveryResponse {
+  hevy_configured: boolean;
+  sources: HevyDetectedSource[];
+  config: WorkoutPlanConfig;
+  active_routine?: HevyRoutineSummary | null;
+  active_index: number;
+  last_completed_title?: string | null;
+  last_completed_at?: string | null;
+  has_legacy_plan: boolean;
+}
+
+export interface SaveWorkoutPlanConfigPayload {
+  mode: WorkoutPlanMode;
+  hevy_source_type?: HevySourceType;
+  hevy_folder_id?: number | null;
+  hevy_source_label?: string;
+  rotation_order?: string[];
+  auto_sync_exercises?: boolean;
+  routines?: HevyRoutineSummary[];
+  fixed_assignments?: ImportHevyRoutineAssignment[];
+  replace_legacy_plan?: boolean;
 }

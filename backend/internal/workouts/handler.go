@@ -210,6 +210,61 @@ func (h *Handler) ImportHevyRoutines(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"plan": plan})
 }
 
+func (h *Handler) DiscoverHevySources(c *gin.Context) {
+	userID := c.GetString("user_id")
+	res, err := h.service.DiscoverHevySources(c.Request.Context(), userID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *Handler) GetWorkoutPlanConfig(c *gin.Context) {
+	userID := c.GetString("user_id")
+	res, err := h.service.GetWorkoutPlanConfigState(c.Request.Context(), userID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "No s'ha pogut carregar la configuració del pla"})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *Handler) SaveWorkoutPlanConfig(c *gin.Context) {
+	var in SaveWorkoutPlanConfigInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Configuració del pla no vàlida"})
+		return
+	}
+	userID := c.GetString("user_id")
+	res, err := h.service.SaveWorkoutPlanConfig(c.Request.Context(), userID, in)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+type selectRotationRequest struct {
+	RoutineID string `json:"routine_id"`
+	Advance   bool   `json:"advance"`
+}
+
+func (h *Handler) SelectRotationSession(c *gin.Context) {
+	var req selectRotationRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Petició no vàlida"})
+		return
+	}
+	userID := c.GetString("user_id")
+	res, err := h.service.SelectRotationRoutine(c.Request.Context(), userID, req.RoutineID, req.Advance)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
 // --- COROS MCP OAuth & Sync ---
 
 func (h *Handler) StartCorosOAuth(c *gin.Context) {

@@ -21,11 +21,12 @@ type UpdateSettingsInput struct {
 	InitialBodyFatPct      *float64        `json:"initial_body_fat_pct"`
 	GoalSummary            *string         `json:"goal_summary"`
 	Milestones             []Milestone     `json:"milestones"`
-	KcalTarget             int             `json:"kcal_target"`
-	ProteinGTarget         int             `json:"protein_g_target"`
-	CarbsGTarget           int             `json:"carbs_g_target"`
-	FatGTarget             int             `json:"fat_g_target"`
-	StepsTarget            int             `json:"steps_target"`
+	KcalTarget             int                  `json:"kcal_target"`
+	ProteinGTarget         int                  `json:"protein_g_target"`
+	CarbsGTarget           int                  `json:"carbs_g_target"`
+	FatGTarget             int                  `json:"fat_g_target"`
+	NutritionDayTargets    *NutritionDayTargets `json:"nutrition_day_targets,omitempty"`
+	StepsTarget            int                  `json:"steps_target"`
 	StrengthSessionsTarget int             `json:"strength_sessions_target"`
 	CardioSessionsTarget   int             `json:"cardio_sessions_target"`
 	Timezone               string          `json:"timezone"`
@@ -89,6 +90,17 @@ func (s *Service) GetSettings(ctx context.Context, userID string) (*UserSettings
 	return s.attachAvailability(cfg), nil
 }
 
+// UpdateNutritionPlanInput updates only macro targets, day-type deltas, and nutritionist notes.
+type UpdateNutritionPlanInput struct {
+	KcalTarget          int                 `json:"kcal_target"`
+	ProteinGTarget      int                 `json:"protein_g_target"`
+	CarbsGTarget        int                 `json:"carbs_g_target"`
+	FatGTarget          int                 `json:"fat_g_target"`
+	GoalSummary         *string             `json:"goal_summary"`
+	NutritionistNotes   *string             `json:"nutritionist_notes"`
+	NutritionDayTargets NutritionDayTargets `json:"nutrition_day_targets"`
+}
+
 func (s *Service) UpdateSettings(ctx context.Context, userID string, in UpdateSettingsInput) (*UserSettings, error) {
 	if in.KcalTarget < 800 || in.KcalTarget > 8000 {
 		return nil, fmt.Errorf("objectiu calòric fora de rang (800-8000 kcal)")
@@ -124,6 +136,13 @@ func (s *Service) UpdateSettings(ctx context.Context, userID string, in UpdateSe
 		milestones = []Milestone{}
 	}
 
+	var dayTargets NutritionDayTargets
+	if in.NutritionDayTargets != nil {
+		dayTargets = *in.NutritionDayTargets
+	} else if existing, err := s.repo.GetSettings(ctx, userID); err == nil && existing != nil {
+		dayTargets = existing.NutritionDayTargets
+	}
+
 	updated, err := s.repo.UpsertSettings(ctx, &UserSettings{
 		UserID:                 userID,
 		Sex:                    in.Sex,
@@ -137,6 +156,7 @@ func (s *Service) UpdateSettings(ctx context.Context, userID string, in UpdateSe
 		ProteinGTarget:         in.ProteinGTarget,
 		CarbsGTarget:           in.CarbsGTarget,
 		FatGTarget:             in.FatGTarget,
+		NutritionDayTargets:    dayTargets,
 		StepsTarget:            in.StepsTarget,
 		StrengthSessionsTarget: in.StrengthSessionsTarget,
 		CardioSessionsTarget:   in.CardioSessionsTarget,
@@ -149,6 +169,43 @@ func (s *Service) UpdateSettings(ctx context.Context, userID string, in UpdateSe
 		LeaderboardAlias:       in.LeaderboardAlias,
 		NutritionistNotes:      in.NutritionistNotes,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return s.attachAvailability(updated), nil
+}
+
+func (s *Service) UpdateNutritionPlanSettings(ctx context.Context, userID string, in UpdateNutritionPlanInput) (*UserSettings, error) {
+	if in.KcalTarget < 800 || in.KcalTarget > 8000 {
+		return nil, fmt.Errorf("objectiu calòric fora de rang (800-8000 kcal)")
+	}
+	if in.ProteinGTarget < 20 || in.CarbsGTarget < 0 || in.FatGTarget < 10 {
+		return nil, fmt.Errorf("objectius de macronutrients no vàlids")
+	}
+	dt := in.NutritionDayTargets
+	if dt.TrainingKcalDelta < -1000 || dt.TrainingKcalDelta > 2000 {
+		return nil, fmt.Errorf("diferencial calòric d'entreno fora de rang")
+	}
+	if dt.TrainingCarbsDelta < -200 || dt.TrainingCarbsDelta > 400 {
+		return nil, fmt.Errorf("diferencial d'hidrats d'entreno fora de rang")
+	}
+	if dt.TrainingProteinDelta < -100 || dt.TrainingProteinDelta > 150 {
+		return nil, fmt.Errorf("diferencial de proteïna d'entreno fora de rang")
+	}
+	if dt.TrainingFatDelta < -60 || dt.TrainingFatDelta > 100 {
+		return nil, fmt.Errorf("diferencial de greix d'entreno fora de rang")
+	}
+	updated, err := s.repo.UpdateNutritionPlanSettings(
+		ctx,
+		userID,
+		in.KcalTarget,
+		in.ProteinGTarget,
+		in.CarbsGTarget,
+		in.FatGTarget,
+		in.GoalSummary,
+		in.NutritionistNotes,
+		dt,
+	)
 	if err != nil {
 		return nil, err
 	}

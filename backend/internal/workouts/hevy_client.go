@@ -15,6 +15,7 @@ const hevyDefaultBaseURL = "https://api.hevyapp.com/v1"
 type HevyWorkout struct {
 	ID          string          `json:"id"`
 	Title       string          `json:"title"`
+	RoutineID   *string         `json:"routine_id"`
 	Description string          `json:"description"`
 	StartTime   time.Time       `json:"start_time"`
 	EndTime     time.Time       `json:"end_time"`
@@ -124,10 +125,25 @@ type HevyRoutineExercise struct {
 	Sets        []HevyRoutineSet `json:"sets"`
 }
 
+// HevyRoutineFolder represents a routine folder fetched from Hevy REST API /v1/routine_folders.
+type HevyRoutineFolder struct {
+	ID        int    `json:"id"`
+	Index     int    `json:"index"`
+	Title     string `json:"title"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+type hevyRoutineFoldersPage struct {
+	Page           int                 `json:"page"`
+	PageCount      int                 `json:"page_count"`
+	RoutineFolders []HevyRoutineFolder `json:"routine_folders"`
+}
+
 // HevyRoutine represents one routine fetched from Hevy REST API /v1/routines.
 type HevyRoutine struct {
 	ID        string                `json:"id"`
 	Title     string                `json:"title"`
+	FolderID  *int                  `json:"folder_id"`
 	Exercises []HevyRoutineExercise `json:"exercises"`
 	UpdatedAt string                `json:"updated_at"`
 }
@@ -136,6 +152,7 @@ type HevyRoutine struct {
 type HevyRoutineSummary struct {
 	ID              string                `json:"id"`
 	Title           string                `json:"title"`
+	FolderID        *int                  `json:"folder_id,omitempty"`
 	DurationMinutes int                   `json:"duration_minutes"`
 	Exercises       []WorkoutPlanExercise `json:"exercises"`
 }
@@ -144,6 +161,56 @@ type hevyRoutinesPage struct {
 	Page      int           `json:"page"`
 	PageCount int           `json:"page_count"`
 	Routines  []HevyRoutine `json:"routines"`
+}
+
+// FetchRoutineFolders fetches the user's Hevy routine folders via GET /v1/routine_folders.
+func (c *HevyClient) FetchRoutineFolders(ctx context.Context, apiKey string) ([]HevyRoutineFolder, error) {
+	var result []HevyRoutineFolder
+	page := 1
+
+	for {
+		url := fmt.Sprintf("%s/routine_folders?page=%d&pageSize=10", c.baseURL, page)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("api-key", apiKey)
+		req.Header.Set("Accept", "application/json")
+
+		resp, err := c.httpClient.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("error connectant amb Hevy API: %w", err)
+		}
+
+		body, readErr := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if resp.StatusCode == http.StatusNotFound {
+			return []HevyRoutineFolder{}, nil
+		}
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return nil, fmt.Errorf("clau API de Hevy rebutjada (HTTP %d)", resp.StatusCode)
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("error de Hevy API (HTTP %d): %s", resp.StatusCode, string(body))
+		}
+
+		var parsed hevyRoutineFoldersPage
+		if err := json.Unmarshal(body, &parsed); err != nil {
+			return nil, fmt.Errorf("error parsejant carpetes d'Hevy: %w", err)
+		}
+
+		result = append(result, parsed.RoutineFolders...)
+
+		if parsed.Page >= parsed.PageCount || len(parsed.RoutineFolders) == 0 || page >= 10 {
+			break
+		}
+		page++
+	}
+
+	return result, nil
 }
 
 // FetchRoutines fetches the user's saved Hevy routines via GET /v1/routines.
@@ -251,6 +318,7 @@ func ConvertHevyRoutineToPlan(r HevyRoutine) HevyRoutineSummary {
 	return HevyRoutineSummary{
 		ID:              r.ID,
 		Title:           r.Title,
+		FolderID:        r.FolderID,
 		DurationMinutes: dur,
 		Exercises:       exercises,
 	}

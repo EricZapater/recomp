@@ -28,6 +28,9 @@ type PlannedWorkoutSummary struct {
 	DefaultRIR      *string         `json:"default_rir"`
 	ExercisesCount  int             `json:"exercises_count"`
 	Exercises       json.RawMessage `json:"exercises"`
+	SourceMode      string          `json:"source_mode,omitempty"`
+	SourceLabel     string          `json:"source_label,omitempty"`
+	RoutineID       string          `json:"routine_id,omitempty"`
 }
 
 // WeeklyAdherence summarizes weekly nutrition, steps, strength, cardio, and weigh-in progress.
@@ -82,6 +85,19 @@ func (r *Repository) GetDailyActivity(ctx context.Context, userID, dateStr strin
 		act.RestingHR = &v
 	}
 	return act, nil
+}
+
+func (r *Repository) HasWorkoutOnDate(ctx context.Context, userID string, dayStart, dayEnd time.Time) (bool, error) {
+	var exists bool
+	err := r.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM workouts
+			WHERE user_id = $1 AND started_at >= $2 AND started_at < $3
+		)`,
+		userID, dayStart, dayEnd,
+	).Scan(&exists)
+	return exists, err
 }
 
 func (r *Repository) GetDayWorkoutPlan(ctx context.Context, userID, dayOfWeek string) (*PlannedWorkoutSummary, error) {

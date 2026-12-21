@@ -19,6 +19,7 @@ type UpsertPlanDayInput struct {
 	DurationMinutes int                   `json:"duration_minutes"`
 	DefaultRIR      *string               `json:"default_rir"`
 	Exercises       []WorkoutPlanExercise `json:"exercises"`
+	HevyRoutineID   *string               `json:"hevy_routine_id,omitempty"`
 	IsActive        *bool                 `json:"is_active"`
 }
 
@@ -106,6 +107,7 @@ func (s *Service) SyncHevyForUser(ctx context.Context, userID string, daysOverri
 		}
 	}
 
+	s.RefreshLinkedHevyRoutines(ctx, userID, apiKey)
 	s.repo.MarkHevySyncResult(ctx, userID, nil)
 	return res, nil
 }
@@ -375,6 +377,7 @@ func (s *Service) UpsertWorkoutPlanDay(ctx context.Context, userID, day string, 
 		DurationMinutes: dur,
 		DefaultRIR:      in.DefaultRIR,
 		Exercises:       exs,
+		HevyRoutineID:   in.HevyRoutineID,
 		IsActive:        isActive,
 	})
 }
@@ -521,8 +524,10 @@ func (s *Service) SyncConfiguredIntegrations(ctx context.Context, userID string,
 type ImportRoutineAssignment struct {
 	DayOfWeek       string                `json:"day_of_week"`
 	Title           string                `json:"title"`
+	SessionType     string                `json:"session_type,omitempty"`
 	DurationMinutes int                   `json:"duration_minutes"`
 	Exercises       []WorkoutPlanExercise `json:"exercises"`
+	HevyRoutineID   *string               `json:"hevy_routine_id,omitempty"`
 }
 
 func (s *Service) ListHevyRoutinesForUser(ctx context.Context, userID string) ([]HevyRoutineSummary, error) {

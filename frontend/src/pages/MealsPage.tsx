@@ -18,9 +18,8 @@ import {
 } from '../api/nutrition';
 import { fetchSettings, importDefaults } from '../api/settings';
 import { DateNavigator } from '../components/DateNavigator';
-import { CarbEquivalentsTab } from '../components/nutrition/CarbEquivalentsTab';
 import { MealsDiaryTab } from '../components/nutrition/MealsDiaryTab';
-import { MealTemplatesTab } from '../components/nutrition/MealTemplatesTab';
+import { NutritionPlanTab } from '../components/nutrition/NutritionPlanTab';
 import type {
   ApplyNutritionPlanResult,
   CarbEquivalent,
@@ -36,13 +35,14 @@ import type {
 } from '../types/api';
 import { buildEatenAtRFC3339, currentTimeHHMM, getTodayLocalISO } from '../utils/dates';
 
-type TabKey = 'diary' | 'templates' | 'carbs';
+type TabKey = 'diary' | 'plan';
 
 export function MealsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedDate = searchParams.get('date') || getTodayLocalISO();
+  const initialTab: TabKey = searchParams.get('tab') === 'plan' ? 'plan' : 'diary';
 
-  const [tab, setTab] = useState<TabKey>('diary');
+  const [tab, setTab] = useState<TabKey>(initialTab);
   const [settings, setSettings] = useState<UserSettings | null>(null);
   const [meals, setMeals] = useState<Meal[]>([]);
   const [totals, setTotals] = useState<MacroTotals>({ kcal: 0, protein_g: 0, carbs_g: 0, fat_g: 0 });
@@ -272,12 +272,11 @@ export function MealsPage() {
       </div>
 
       {/* Sub-tabs */}
-      <div role="tablist" className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/50 p-1">
+      <div role="tablist" className="grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/50 p-1">
         {(
           [
             { key: 'diary', label: 'Diari' },
-            { key: 'templates', label: `Plantilles (${templates.length})` },
-            { key: 'carbs', label: 'Equivalències' },
+            { key: 'plan', label: `Pauta (${templates.length})` },
           ] as const
         ).map((item) => (
           <button
@@ -322,25 +321,23 @@ export function MealsPage() {
           onRetryMealAnalysis={handleRetryMealAnalysis}
           onUpdateMeal={handleUpdateMeal}
           onDeleteMeal={handleDeleteMeal}
-          onSwitchToTemplates={() => setTab('templates')}
+          onSwitchToTemplates={() => setTab('plan')}
         />
-      ) : tab === 'templates' ? (
-        <MealTemplatesTab
+      ) : (
+        <NutritionPlanTab
+          settings={settings}
           templates={templates}
+          equivalents={equivalents}
+          onSettingsUpdated={(updated) => setSettings(updated)}
           onLogTemplate={handleLogTemplate}
           onCreateTemplate={handleCreateTemplate}
           onUpdateTemplate={handleUpdateTemplate}
           onDeleteTemplate={handleDeleteTemplate}
+          onCreateCarb={handleCreateCarb}
+          onUpdateCarb={handleUpdateCarb}
+          onDeleteCarb={handleDeleteCarb}
           onImportDefaults={handleImportNutritionDefaults}
           onPlanImported={handleNutritionPlanImported}
-        />
-      ) : (
-        <CarbEquivalentsTab
-          equivalents={equivalents}
-          onCreate={handleCreateCarb}
-          onUpdate={handleUpdateCarb}
-          onDelete={handleDeleteCarb}
-          onImportDefaults={handleImportNutritionDefaults}
         />
       )}
     </div>

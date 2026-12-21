@@ -232,15 +232,27 @@ export function DashboardPage() {
         <>
           {/* Targeta diària de calories, macros i passos */}
           <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
-            <div className="flex items-baseline justify-between">
+            <div className="flex items-baseline justify-between gap-2">
               <div>
-                <p className="text-xs font-medium uppercase tracking-wider text-slate-400">Balanç calòric del dia</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-xs font-medium uppercase tracking-wider text-slate-400">Balanç calòric del dia</p>
+                  {data.targets.day_mode === 'training' && (
+                    <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+                      Dia d&apos;entreno
+                    </span>
+                  )}
+                  {data.targets.day_mode === 'rest' && (
+                    <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                      Dia de descans
+                    </span>
+                  )}
+                </div>
                 <p className="mt-1 text-3xl font-bold tabular-nums text-white">
                   {data.daily.consumed.kcal}
                   <span className="ml-1.5 text-sm font-normal text-slate-400">/ {data.targets.kcal} kcal</span>
                 </p>
               </div>
-              <div className="text-right">
+              <div className="space-y-1 text-right">
                 <span
                   className={`inline-block rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ${
                     data.daily.remaining.kcal < 0
@@ -252,6 +264,14 @@ export function DashboardPage() {
                     ? `+${Math.abs(data.daily.remaining.kcal)} kcal excés`
                     : `${data.daily.remaining.kcal} kcal restants`}
                 </span>
+                <div>
+                  <Link
+                    to="/meals?tab=plan"
+                    className="text-[11px] font-medium text-emerald-400 hover:text-emerald-300"
+                  >
+                    Editar pauta →
+                  </Link>
+                </div>
               </div>
             </div>
 
@@ -579,21 +599,42 @@ export function DashboardPage() {
 
           {/* Rutina del dia (si n'hi ha) */}
           {data.today_plan && (
-            <section className="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
                   <Dumbbell className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <div>
-                  <p className="text-xs text-slate-400">
-                    Sessió planificada ({data.today_plan.duration_minutes} min)
-                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <p className="text-xs text-slate-400">
+                      Sessió planificada ({data.today_plan.duration_minutes} min)
+                    </p>
+                    {data.today_plan.source_label && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          data.today_plan.source_mode === 'manual'
+                            ? 'bg-slate-800 text-slate-300'
+                            : 'bg-sky-500/15 text-sky-300'
+                        }`}
+                      >
+                        {data.today_plan.source_label}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-sm font-semibold text-white">{data.today_plan.name}</p>
                 </div>
               </div>
-              <span className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-300">
-                {data.today_plan.exercises_count} exercicis
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-300">
+                  {data.today_plan.exercises_count} exercicis
+                </span>
+                <Link
+                  to="/workouts"
+                  className="text-xs font-medium text-sky-400 hover:text-sky-300"
+                >
+                  Pla →
+                </Link>
+              </div>
             </section>
           )}
 

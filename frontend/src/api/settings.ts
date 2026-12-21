@@ -3,6 +3,7 @@ import type {
   ImportDefaultsPayload,
   ImportDefaultsResult,
   IntegrationsStatus,
+  UpdateNutritionPlanPayload,
   UserSettings,
 } from '../types/api';
 
@@ -13,6 +14,13 @@ export function fetchSettings(): Promise<UserSettings> {
 export function updateSettings(payload: Omit<UserSettings, 'user_id' | 'updated_at'>): Promise<UserSettings> {
   return apiFetch('/api/settings', {
     method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateNutritionPlanSettings(payload: UpdateNutritionPlanPayload): Promise<UserSettings> {
+  return apiFetch('/api/settings/nutrition-plan', {
+    method: 'PATCH',
     body: JSON.stringify(payload),
   });
 }

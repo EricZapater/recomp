@@ -58,8 +58,84 @@ type WorkoutPlanDay struct {
 	DurationMinutes int                   `json:"duration_minutes"`
 	DefaultRIR      *string               `json:"default_rir"`
 	Exercises       []WorkoutPlanExercise `json:"exercises"`
+	HevyRoutineID   *string               `json:"hevy_routine_id,omitempty"`
 	IsActive        bool                  `json:"is_active"`
 	UpdatedAt       time.Time             `json:"updated_at"`
+}
+
+const (
+	PlanModeHevyRotation = "hevy_rotation"
+	PlanModeHevyFixed    = "hevy_fixed"
+	PlanModeManual       = "manual"
+
+	HevySourceFolder        = "folder"
+	HevySourceMyRoutines    = "my_routines"
+	HevySourceRecentHistory = "recent_history"
+)
+
+// WorkoutPlanConfig persists how the user schedules training (Hevy rotation, Hevy fixed days, or manual).
+type WorkoutPlanConfig struct {
+	Mode                  string               `json:"mode"`
+	HevySourceType        string               `json:"hevy_source_type,omitempty"`
+	HevyFolderID          *int                 `json:"hevy_folder_id,omitempty"`
+	HevySourceLabel       string               `json:"hevy_source_label,omitempty"`
+	RotationOrder         []string             `json:"rotation_order,omitempty"`
+	RotationOverrideID    string               `json:"rotation_override_id,omitempty"`
+	RotationOverrideSetAt *time.Time           `json:"rotation_override_set_at,omitempty"`
+	AutoSyncExercises     bool                 `json:"auto_sync_exercises"`
+	CachedRoutines        []HevyRoutineSummary `json:"cached_routines,omitempty"`
+	LastSyncedAt          *time.Time           `json:"last_synced_at,omitempty"`
+}
+
+// HevyDetectedSource groups Hevy routines by origin: official/user folder, custom root routines, or recent workout history.
+type HevyDetectedSource struct {
+	Key               string               `json:"key"`
+	SourceType        string               `json:"source_type"`
+	FolderID          *int                 `json:"folder_id,omitempty"`
+	Name              string               `json:"name"`
+	BucketLabel       string               `json:"bucket_label"`
+	RecentSessions14d int                  `json:"recent_sessions_14d"`
+	Recommended       bool                 `json:"recommended"`
+	Routines          []HevyRoutineSummary `json:"routines"`
+}
+
+// HevyDiscoveryResponse returns detected Hevy sources, active config, and resolved next session.
+type HevyDiscoveryResponse struct {
+	HevyConfigured     bool                 `json:"hevy_configured"`
+	Sources            []HevyDetectedSource `json:"sources"`
+	Config             WorkoutPlanConfig    `json:"config"`
+	ActiveRoutine      *HevyRoutineSummary  `json:"active_routine,omitempty"`
+	ActiveIndex        int                  `json:"active_index"`
+	LastCompletedTitle *string              `json:"last_completed_title,omitempty"`
+	LastCompletedAt    *time.Time           `json:"last_completed_at,omitempty"`
+	HasLegacyPlan      bool                 `json:"has_legacy_plan"`
+}
+
+// ResolvedTodayPlan is returned to the dashboard describing what training session is planned for today.
+type ResolvedTodayPlan struct {
+	DayOfWeek       string          `json:"day_of_week"`
+	Name            string          `json:"name"`
+	SessionType     string          `json:"session_type"`
+	DurationMinutes int             `json:"duration_minutes"`
+	DefaultRIR      *string         `json:"default_rir"`
+	ExercisesCount  int             `json:"exercises_count"`
+	Exercises       json.RawMessage `json:"exercises"`
+	SourceMode      string          `json:"source_mode"`
+	SourceLabel     string          `json:"source_label,omitempty"`
+	RoutineID       string          `json:"routine_id,omitempty"`
+}
+
+// SaveWorkoutPlanConfigInput updates the user's workout planning mode, active Hevy source, and optional fixed day links.
+type SaveWorkoutPlanConfigInput struct {
+	Mode              string                    `json:"mode"`
+	HevySourceType    string                    `json:"hevy_source_type"`
+	HevyFolderID      *int                      `json:"hevy_folder_id"`
+	HevySourceLabel   string                    `json:"hevy_source_label"`
+	RotationOrder     []string                  `json:"rotation_order"`
+	AutoSyncExercises *bool                     `json:"auto_sync_exercises"`
+	Routines          []HevyRoutineSummary      `json:"routines"`
+	FixedAssignments  []ImportRoutineAssignment `json:"fixed_assignments"`
+	ReplaceLegacyPlan bool                      `json:"replace_legacy_plan"`
 }
 
 // SyncHevyResult summarizes a Hevy sync execution.

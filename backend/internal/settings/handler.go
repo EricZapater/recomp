@@ -41,6 +41,21 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 	c.JSON(http.StatusOK, res)
 }
 
+func (h *Handler) UpdateNutritionPlan(c *gin.Context) {
+	var in UpdateNutritionPlanInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Format de pauta nutricional no vàlid"})
+		return
+	}
+	userID := c.GetString("user_id")
+	res, err := h.service.UpdateNutritionPlanSettings(c.Request.Context(), userID, in)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
 func (h *Handler) ImportDefaults(c *gin.Context) {
 	var opts ImportDefaultsOptions
 	if err := c.ShouldBindJSON(&opts); err != nil {

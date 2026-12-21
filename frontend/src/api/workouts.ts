@@ -5,8 +5,10 @@ import type {
   DayOfWeek,
   HealthConnectTokenResponse,
   HealthIngestResult,
+  HevyDiscoveryResponse,
   HevyRoutineSummary,
   ImportHevyRoutineAssignment,
+  SaveWorkoutPlanConfigPayload,
   SyncAllResult,
   SyncCorosResult,
   SyncGarminResult,
@@ -87,6 +89,28 @@ export async function importHevyRoutines(assignments: ImportHevyRoutineAssignmen
     body: JSON.stringify({ assignments }),
   });
   return res.plan;
+}
+
+export function discoverHevySources(): Promise<HevyDiscoveryResponse> {
+  return apiFetch('/api/workouts/hevy-sources');
+}
+
+export function getWorkoutPlanConfig(): Promise<HevyDiscoveryResponse> {
+  return apiFetch('/api/workout-plan/config');
+}
+
+export function saveWorkoutPlanConfig(payload: SaveWorkoutPlanConfigPayload): Promise<HevyDiscoveryResponse> {
+  return apiFetch('/api/workout-plan/config', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function selectRotationSession(payload: { routine_id?: string; advance?: boolean }): Promise<HevyDiscoveryResponse> {
+  return apiFetch('/api/workout-plan/rotation/select', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }
 
 export function startCorosOAuth(): Promise<{ authorize_url: string }> {
