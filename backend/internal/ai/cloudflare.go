@@ -239,12 +239,15 @@ func (c *CloudflareClient) GenerateStructuredJSON(
 		fallbackSys := strings.TrimSpace(systemPrompt) + "\n\nRespon EXCLUSIVAMENT amb JSON vàlid seguint aquest esquema:\n" + string(normSchema)
 		raw2, _, _, err2 := c.doStructuredRequest(ctx, cleanModel, fallbackSys, contentParts, &cfResponseFormat{Type: "json_object"})
 		if err2 == nil {
+			log.Printf("cloudflare structured model=%s json_schema returned HTTP 400; json_object fallback succeeded", cleanModel)
 			return raw2, nil
 		}
 		_ = respBytes
+		log.Printf("cloudflare structured error model=%s fallback=json_object err=%v", cleanModel, err2)
 		return nil, err2
 	}
 	if err != nil {
+		log.Printf("cloudflare structured error model=%s status=%d err=%v", cleanModel, statusCode, err)
 		return nil, err
 	}
 	return raw, nil
@@ -386,6 +389,7 @@ func (c *CloudflareClient) StreamChat(
 	startedAt := time.Now()
 	resp, err := c.streamHTTPClient().Do(req)
 	if err != nil {
+		log.Printf("cloudflare stream connect error model=%s err=%v", cleanModel, err)
 		return nil, fmt.Errorf("error connectant amb Cloudflare AI: %w", err)
 	}
 	defer resp.Body.Close()
@@ -393,7 +397,9 @@ func (c *CloudflareClient) StreamChat(
 	contentType := resp.Header.Get("Content-Type")
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, parseCFError(resp.StatusCode, body)
+		cfErr := parseCFError(resp.StatusCode, body)
+		log.Printf("cloudflare stream error model=%s status=%d err=%v", cleanModel, resp.StatusCode, cfErr)
+		return nil, cfErr
 	}
 
 	result := &StreamRoundResult{}
@@ -402,6 +408,7 @@ func (c *CloudflareClient) StreamChat(
 	if strings.Contains(strings.ToLower(contentType), "application/json") {
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 8*1024*1024))
 		if err != nil {
+			log.Printf("cloudflare non-sse error model=%s status=%d err=%v", cleanModel, resp.StatusCode, err)
 			return nil, fmt.Errorf("error llegint resposta JSON de Cloudflare AI: %w", err)
 		}
 		var parsed struct {
@@ -413,6 +420,7 @@ func (c *CloudflareClient) StreamChat(
 			} `json:"choices"`
 		}
 		if err := json.Unmarshal(body, &parsed); err != nil {
+			log.Printf("cloudflare non-sse error model=%s status=%d err=%v", cleanModel, resp.StatusCode, err)
 			return nil, fmt.Errorf("error parsejant JSON de Cloudflare AI: %w", err)
 		}
 		if len(parsed.Choices) > 0 {
@@ -499,7 +507,10 @@ func (c *CloudflareClient) StreamChat(
 		}
 		eventCount++
 		if chunk.Error != nil && chunk.Error.Message != "" {
-			return nil, fmt.Errorf("error stream Cloudflare AI: %s", chunk.Error.Message)
+			cfErr := fmt.Errorf("error stream Cloudflare AI: %s", chunk.Error.Message)
+			log.Printf("cloudflare sse error model=%s status=%d events=%d elapsed=%s err=%v",
+				cleanModel, resp.StatusCode, eventCount, time.Since(startedAt).Round(time.Millisecond), cfErr)
+			return nil, cfErr
 		}
 		if len(chunk.Choices) == 0 {
 			continue
@@ -537,6 +548,8 @@ func (c *CloudflareClient) StreamChat(
 
 	if !streamDone {
 		if err := scanner.Err(); err != nil {
+			log.Printf("cloudflare sse error model=%s status=%d events=%d elapsed=%s err=%v",
+				cleanModel, resp.StatusCode, eventCount, time.Since(startedAt).Round(time.Millisecond), err)
 			return nil, fmt.Errorf("error llegint stream SSE de Cloudflare AI: %w", err)
 		}
 	}

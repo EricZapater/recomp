@@ -309,16 +309,18 @@ func (s *Service) runPDFPlanConsensus(
 	// Round 1: Gemini reads the PDF (+ any images/text) and emits source_transcript.
 	g1Out := s.aiRouter.RunStructuredProvider(ctx, ai.ProviderGemini, "meal", initialPrompt, geminiParts, schemaBytes)
 	g1PP, g1Prop := parsePlanOutcome(g1Out)
+	round1 := PlanConsensusRound{
+		Iteration: 1,
+		Proposals: []PlanProviderProposal{g1PP},
+	}
 	if g1Prop == nil {
+		round1.Summary = "Error extraient el PDF amb Gemini."
+		summary.Rounds = append(summary.Rounds, round1)
+		summary.Iterations = 1
 		if g1PP.Error != "" {
 			return ParsedNutritionPlan{}, summary, fmt.Errorf("%s", g1PP.Error)
 		}
 		return ParsedNutritionPlan{}, summary, fmt.Errorf("no s'ha pogut interpretar la pauta nutricional del PDF")
-	}
-
-	round1 := PlanConsensusRound{
-		Iteration: 1,
-		Proposals: []PlanProviderProposal{g1PP},
 	}
 	summary.Providers = append(summary.Providers, ai.ProviderGemini)
 
@@ -457,9 +459,6 @@ func (s *Service) runSymmetricPlanConsensus(
 	summary PlanConsensusSummary,
 ) (ParsedNutritionPlan, PlanConsensusSummary, error) {
 	outcomes, err := s.aiRouter.RunStructured(ctx, aiMode, "meal", initialPrompt, baseParts, schemaBytes)
-	if err != nil {
-		return ParsedNutritionPlan{}, summary, err
-	}
 
 	type activeState struct {
 		provider string
@@ -485,7 +484,17 @@ func (s *Service) runSymmetricPlanConsensus(
 		}
 	}
 
+	if err != nil {
+		round1.Summary = "Error a la ronda inicial: " + err.Error()
+		summary.Rounds = append(summary.Rounds, round1)
+		summary.Iterations = 1
+		return ParsedNutritionPlan{}, summary, err
+	}
+
 	if len(actives) == 0 {
+		round1.Summary = "No s'ha pogut interpretar la pauta nutricional."
+		summary.Rounds = append(summary.Rounds, round1)
+		summary.Iterations = 1
 		return ParsedNutritionPlan{}, summary, fmt.Errorf("no s'ha pogut interpretar la pauta nutricional")
 	}
 

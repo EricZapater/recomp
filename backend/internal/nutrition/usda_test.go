@@ -3,8 +3,10 @@ package nutrition
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -263,11 +265,15 @@ func TestUSDARateLimitFallbackAndCache(t *testing.T) {
 	}
 	items, totals, summary := c429.ValidateItems(context.Background(), []MealCompositionItem{
 		{Name: "Arròs", USDAQuery: "white rice cooked", EstimatedGrams: 150, Kcal: 195, ProteinG: 4, CarbsG: 42, FatG: 0.4},
+		{Name: "Salsa misteriosa", USDAQuery: "mystery local sauce xyz", EstimatedGrams: 30, Kcal: 80, ProteinG: 1, CarbsG: 5, FatG: 6},
 	})
-	if items[0].Source != "ai_fallback" || items[0].Kcal != 195 {
-		t.Fatalf("expected fallback to AI macros, got %+v", items[0])
+	if items[0].Source != "usda" || items[0].USDADataType != "SR Legacy (offline)" || items[0].Kcal != 195 {
+		t.Fatalf("expected known staple to fall back to local USDA SR Legacy on 429, got %+v", items[0])
 	}
-	if totals.Kcal != 195 || summary.FallbackItems != 1 || summary.ValidatedItems != 0 || summary.Warning == "" {
+	if items[1].Source != "ai_fallback" || items[1].Kcal != 80 {
+		t.Fatalf("expected unknown item to fall back to AI macros, got %+v", items[1])
+	}
+	if totals.Kcal != 275 || summary.ValidatedItems != 1 || summary.FallbackItems != 1 || summary.Warning == "" {
 		t.Fatalf("unexpected fallback summary/totals: totals=%+v summary=%+v", totals, summary)
 	}
 
@@ -300,5 +306,82 @@ func TestUSDARateLimitFallbackAndCache(t *testing.T) {
 	}
 	if atomic.LoadInt32(&hits) != 1 {
 		t.Fatalf("expected cache hit with 1 HTTP call, got %d", hits)
+	}
+}
+
+func TestUSDAPost400RetriesGetThenFallsBackToLocalReference(t *testing.T) {
+	// Case 1: POST returns 400, GET returns 200 -> recovers cleanly via GET.
+	var sawPost, sawGet bool
+	hcGetOK := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodPost {
+				sawPost = true
+				return jsonResponse(http.StatusBadRequest, `{"error":"Bad Request","message":"Invalid request. Please try again."}`), nil
+			}
+			sawGet = true
+			return jsonResponse(http.StatusOK, `{
+				"foods": [{
+					"fdcId": 171477,
+					"description": "Chicken, breast, cooked, grilled",
+					"dataType": "SR Legacy",
+					"foodNutrients": [
+						{"nutrientId": 1008, "unitName": "KCAL", "value": 165},
+						{"nutrientId": 1003, "unitName": "G", "value": 31},
+						{"nutrientId": 1004, "unitName": "G", "value": 3.6}
+					]
+				}]
+			}`), nil
+		}),
+	}
+	cGetOK := NewUSDAClientWithHTTPClient("DEMO_KEY", "https://usda.test/fdc/v1", hcGetOK)
+	match, err := cGetOK.SearchFood(context.Background(), "chicken breast cooked")
+	if err != nil || match == nil || match.FdcID != 171477 {
+		t.Fatalf("expected GET fallback success, got match=%+v err=%v", match, err)
+	}
+	if !sawPost || !sawGet {
+		t.Fatalf("expected both POST and GET calls, sawPost=%v sawGet=%v", sawPost, sawGet)
+	}
+
+	// Case 2: Both POST and GET return 400 -> known food uses local USDA SR Legacy reference, unknown stays ai_fallback, Warning includes error detail.
+	hcBoth400 := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return jsonResponse(http.StatusBadRequest, `{"error":"Bad Request","message":"Invalid request. Please try again."}`), nil
+		}),
+	}
+	cBoth400 := NewUSDAClientWithHTTPClient("DEMO_KEY", "https://usda.test/fdc/v1", hcBoth400)
+	items, totals, summary := cBoth400.ValidateItems(context.Background(), []MealCompositionItem{
+		{Name: "Pit de pollastre", USDAQuery: "chicken breast grilled cooked", EstimatedGrams: 200, Kcal: 300, ProteinG: 55, CarbsG: 0, FatG: 6},
+		{Name: "Salsa secreta casa", USDAQuery: "ultra rare mystery sauce zzz", EstimatedGrams: 25, Kcal: 90, ProteinG: 0.5, CarbsG: 4, FatG: 8},
+	})
+	if items[0].Source != "usda" || items[0].USDADataType != "SR Legacy (offline)" || items[0].Kcal != 330 || items[0].ProteinG != 62 {
+		t.Fatalf("expected local USDA match for chicken, got %+v", items[0])
+	}
+	if items[1].Source != "ai_fallback" || items[1].Kcal != 90 {
+		t.Fatalf("expected ai_fallback for unknown sauce, got %+v", items[1])
+	}
+	if totals.Kcal != 420 || summary.ValidatedItems != 1 || summary.FallbackItems != 1 {
+		t.Fatalf("unexpected totals/summary: totals=%+v summary=%+v", totals, summary)
+	}
+	if !strings.Contains(summary.Warning, "Invalid request. Please try again.") || !strings.Contains(summary.Warning, "HTTP 400") {
+		t.Fatalf("expected detailed HTTP 400 warning, got %q", summary.Warning)
+	}
+}
+
+func TestRedactUSDAErrorHidesAPIKey(t *testing.T) {
+	orig := &url.Error{
+		Op:  "Post",
+		URL: "https://api.nal.usda.gov/fdc/v1/foods/search?api_key=super-secret-123&query=chicken",
+		Err: errors.New("connection reset"),
+	}
+	redacted := redactUSDAError(orig)
+	if redacted == nil {
+		t.Fatal("expected non-nil redacted error")
+	}
+	msg := redacted.Error()
+	if strings.Contains(msg, "super-secret-123") {
+		t.Fatalf("expected api_key to be redacted, got %q", msg)
+	}
+	if !strings.Contains(msg, "api_key=REDACTED") {
+		t.Fatalf("expected api_key=REDACTED in error message, got %q", msg)
 	}
 }

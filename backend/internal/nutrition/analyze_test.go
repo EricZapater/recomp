@@ -328,3 +328,35 @@ func TestSingleProviderSkipsDebateAndMixesUSDAFallback(t *testing.T) {
 		t.Fatalf("unexpected mixed totals: %+v", totals)
 	}
 }
+
+func TestConsensusRound1FailurePopulatesErrorLogRound(t *testing.T) {
+	gClient := gemini.NewClientWithHTTPClient("g-key", "https://gemini.test", &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return jsonResponse(http.StatusServiceUnavailable, `{"error":{"message":"high demand"}}`), nil
+		}),
+	})
+	router := ai.NewRouter(gClient, nil, &config.Config{
+		GeminiMealModel: "gemini-3.5-flash-lite",
+	})
+	svc := NewService(nil, nil)
+	svc.ConfigureAI(router, filepath.Join("..", "..", ".."))
+	compPrompt, consPrompt, schema := loadRepoPromptAndSchema(t)
+
+	_, summary, err := svc.runMealConsensus(
+		context.Background(),
+		ai.ModeGemini,
+		[]gemini.Part{gemini.NewTextPart("pollastre")},
+		compPrompt,
+		consPrompt,
+		schema,
+	)
+	if err == nil {
+		t.Fatal("expected error when provider fails all retries/fallbacks")
+	}
+	if summary.Iterations != 1 || len(summary.Rounds) != 1 || len(summary.Rounds[0].Proposals) != 1 {
+		t.Fatalf("expected failed round 1 recorded in summary, got %+v", summary)
+	}
+	if !strings.Contains(summary.Rounds[0].Proposals[0].Error, "high demand") {
+		t.Fatalf("expected provider error captured in proposal, got %+v", summary.Rounds[0].Proposals[0])
+	}
+}

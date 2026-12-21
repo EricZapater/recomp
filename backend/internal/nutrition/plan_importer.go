@@ -169,6 +169,20 @@ func (s *Service) ParseNutritionPlan(
 		return nil, fmt.Errorf("error carregant esquema nutrition_plan_consensus_schema.json: %w", err)
 	}
 
+	var inputParts []string
+	if len(pdfFilenames) > 0 {
+		inputParts = append(inputParts, "PDF: "+strings.Join(pdfFilenames, ", "))
+	} else if hasPDF {
+		inputParts = append(inputParts, "PDF")
+	}
+	if imgCount > 0 {
+		inputParts = append(inputParts, fmt.Sprintf("%d imatge(s)", imgCount))
+	}
+	if cleanText != "" {
+		inputParts = append(inputParts, truncateSummary(cleanText, 100))
+	}
+	inputSummary := strings.Join(inputParts, " · ")
+
 	plan, consensusSummary, err := s.runPlanConsensus(
 		ctx,
 		aiMode,
@@ -181,6 +195,31 @@ func (s *Service) ParseNutritionPlan(
 		json.RawMessage(schemaBytes),
 	)
 	if err != nil {
+		log.Printf("nutrition plan consensus failed user_id=%s ai_mode=%s iterations=%d duration_ms=%d err=%v",
+			userID, aiMode, consensusSummary.Iterations, time.Since(startedAt).Milliseconds(), err)
+		if s.consensusLogs != nil {
+			if _, logErr := s.consensusLogs.Record(ctx, ai.ConsensusLogEntry{
+				UserID:        userID,
+				TaskType:      ai.ConsensusTaskNutritionPlan,
+				AIMode:        aiMode,
+				Providers:     consensusSummary.Providers,
+				Iterations:    consensusSummary.Iterations,
+				MaxIterations: consensusSummary.MaxIterations,
+				Agreed:        false,
+				InputSummary:  inputSummary,
+				ResultSummary: truncateSummary("Error: "+err.Error(), 220),
+				Rounds:        consensusSummary.Rounds,
+				FinalResult:   map[string]any{"error": err.Error()},
+				Metadata: map[string]any{
+					"has_pdf":       hasPDF,
+					"pdf_filenames": pdfFilenames,
+					"images_count":  imgCount,
+				},
+				DurationMS: int(time.Since(startedAt).Milliseconds()),
+			}); logErr != nil {
+				log.Printf("error registrant log de consens de pauta fallit: %v", logErr)
+			}
+		}
 		return nil, err
 	}
 
@@ -191,19 +230,6 @@ func (s *Service) ParseNutritionPlan(
 
 	var consensusLogID *int64
 	if s.consensusLogs != nil {
-		var inputParts []string
-		if len(pdfFilenames) > 0 {
-			inputParts = append(inputParts, "PDF: "+strings.Join(pdfFilenames, ", "))
-		} else if hasPDF {
-			inputParts = append(inputParts, "PDF")
-		}
-		if imgCount > 0 {
-			inputParts = append(inputParts, fmt.Sprintf("%d imatge(s)", imgCount))
-		}
-		if cleanText != "" {
-			inputParts = append(inputParts, truncateSummary(cleanText, 100))
-		}
-		inputSummary := strings.Join(inputParts, " · ")
 		resultSummary := fmt.Sprintf(
 			"%d kcal · %d plantilles · %d equiv.",
 			plan.KcalTarget, len(plan.MealTemplates), len(plan.CarbEquivalents),

@@ -375,6 +375,7 @@ func (s *Service) AnalyzeProgress(
 		return nil, fmt.Errorf("error carregant esquema body_progress_consensus_schema.json: %w", err)
 	}
 
+	inputSummary := fmt.Sprintf("Revisió corporal %s (%s)", normDate, mode)
 	finalRes, consensusSummary, err := s.runBodyConsensus(
 		ctx,
 		aiMode,
@@ -384,6 +385,34 @@ func (s *Service) AnalyzeProgress(
 		json.RawMessage(schemaBytes),
 	)
 	if err != nil {
+		log.Printf("body consensus failed user_id=%s ai_mode=%s mode=%s iterations=%d duration_ms=%d err=%v",
+			userID, aiMode, mode, consensusSummary.Iterations, time.Since(startedAt).Milliseconds(), err)
+		if s.consensusLogs != nil {
+			resMsg := "Error: " + err.Error()
+			if len([]rune(resMsg)) > 220 {
+				resMsg = string([]rune(resMsg)[:220]) + "..."
+			}
+			if _, logErr := s.consensusLogs.Record(ctx, ai.ConsensusLogEntry{
+				UserID:        userID,
+				TaskType:      ai.ConsensusTaskBody,
+				AIMode:        aiMode,
+				Providers:     consensusSummary.Providers,
+				Iterations:    consensusSummary.Iterations,
+				MaxIterations: consensusSummary.MaxIterations,
+				Agreed:        false,
+				InputSummary:  inputSummary,
+				ResultSummary: resMsg,
+				Rounds:        consensusSummary.Rounds,
+				FinalResult:   map[string]any{"error": err.Error()},
+				Metadata: map[string]any{
+					"mode":        mode,
+					"recorded_at": normDate,
+				},
+				DurationMS: int(time.Since(startedAt).Milliseconds()),
+			}); logErr != nil {
+				log.Printf("error registrant log de consens corporal fallit: %v", logErr)
+			}
+		}
 		return nil, err
 	}
 
@@ -405,7 +434,6 @@ func (s *Service) AnalyzeProgress(
 
 	var consensusLogID *int64
 	if s.consensusLogs != nil {
-		inputSummary := fmt.Sprintf("Revisió corporal %s (%s)", normDate, mode)
 		resultSummary := fmt.Sprintf("%.1f%% (%s)", finalRes.EstimatedBodyFatPct, finalRes.BodyFatRange)
 		logID, logErr := s.consensusLogs.Record(ctx, ai.ConsensusLogEntry{
 			UserID:        userID,

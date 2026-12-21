@@ -328,19 +328,15 @@ func (s *Service) runMealConsensus(
 
 	// Iteration 1: initial composition breakdown by configured providers.
 	outcomes, err := s.aiRouter.RunStructured(ctx, aiMode, "meal", compositionPrompt, baseParts, schemaBytes)
-	if err != nil {
-		return MealCompositionProposal{}, summary, err
-	}
-
-	type activeState struct {
-		provider string
-		label    string
-		proposal MealCompositionProposal
-	}
 
 	round1 := MealConsensusRound{
 		Iteration: 1,
 		Proposals: make([]MealProviderProposal, 0, len(outcomes)),
+	}
+	type activeState struct {
+		provider string
+		label    string
+		proposal MealCompositionProposal
 	}
 	actives := make([]activeState, 0, len(outcomes))
 	for _, out := range outcomes {
@@ -356,7 +352,17 @@ func (s *Service) runMealConsensus(
 		}
 	}
 
+	if err != nil {
+		round1.Summary = "Error a la ronda inicial: " + err.Error()
+		summary.Rounds = append(summary.Rounds, round1)
+		summary.Iterations = 1
+		return MealCompositionProposal{}, summary, err
+	}
+
 	if len(actives) == 0 {
+		round1.Summary = "Cap proveïdor d'IA ha retornat una composició vàlida."
+		summary.Rounds = append(summary.Rounds, round1)
+		summary.Iterations = 1
 		return MealCompositionProposal{}, summary, fmt.Errorf("cap proveïdor d'IA ha retornat una composició vàlida")
 	}
 

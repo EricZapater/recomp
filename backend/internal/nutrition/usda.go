@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -177,6 +179,95 @@ func (c *USDAClient) setCached(key string, match *USDAFoodMatch) {
 	}
 }
 
+func redactUSDAError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		parsed, parseErr := url.Parse(urlErr.URL)
+		if parseErr != nil {
+			return fmt.Errorf("%s %v", urlErr.Op, urlErr.Err)
+		}
+		q := parsed.Query()
+		if q.Has("api_key") {
+			q.Set("api_key", "REDACTED")
+			parsed.RawQuery = q.Encode()
+		}
+		return &url.Error{Op: urlErr.Op, URL: parsed.String(), Err: urlErr.Err}
+	}
+	return err
+}
+
+func parseUSDAErrorBody(statusCode int, body []byte) error {
+	var parsed struct {
+		Error   any    `json:"error"`
+		Message string `json:"message"`
+	}
+	detail := strings.TrimSpace(string(body))
+	if json.Unmarshal(body, &parsed) == nil {
+		if m := strings.TrimSpace(parsed.Message); m != "" {
+			detail = m
+		} else if s, ok := parsed.Error.(string); ok && strings.TrimSpace(s) != "" {
+			detail = strings.TrimSpace(s)
+		} else if obj, ok := parsed.Error.(map[string]any); ok {
+			if m, ok := obj["message"].(string); ok && strings.TrimSpace(m) != "" {
+				detail = strings.TrimSpace(m)
+			} else if code, ok := obj["code"].(string); ok && strings.TrimSpace(code) != "" {
+				detail = strings.TrimSpace(code)
+			}
+		}
+	}
+	if len(detail) > 200 {
+		detail = detail[:200] + "..."
+	}
+	if statusCode == http.StatusTooManyRequests {
+		if detail != "" {
+			return fmt.Errorf("límit de peticions assolit a USDA API (HTTP 429): %s", detail)
+		}
+		return fmt.Errorf("límit de peticions assolit a USDA API (HTTP 429)")
+	}
+	if detail != "" {
+		return fmt.Errorf("error USDA API (HTTP %d): %s", statusCode, detail)
+	}
+	return fmt.Errorf("error USDA API (HTTP %d)", statusCode)
+}
+
+func (c *USDAClient) doSearchGet(ctx context.Context, query string) ([]usdaFoodItem, error) {
+	params := url.Values{}
+	params.Set("api_key", c.apiKey)
+	params.Set("query", query)
+	params.Set("pageSize", "8")
+	endpoint := fmt.Sprintf("%s/foods/search?%s", c.baseURL, params.Encode())
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "Recomp/1.0")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("error connectant amb USDA API: %w", redactUSDAError(err))
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, parseUSDAErrorBody(resp.StatusCode, respBytes)
+	}
+
+	var parsed usdaSearchResponse
+	if err := json.Unmarshal(respBytes, &parsed); err != nil {
+		return nil, fmt.Errorf("resposta JSON no vàlida de USDA API: %w", err)
+	}
+	return parsed.Foods, nil
+}
+
 func (c *USDAClient) doSearch(ctx context.Context, query string, dataTypes []string) ([]usdaFoodItem, error) {
 	endpoint := fmt.Sprintf("%s/foods/search?api_key=%s", c.baseURL, url.QueryEscape(c.apiKey))
 	body, err := json.Marshal(usdaSearchRequest{
@@ -194,10 +285,13 @@ func (c *USDAClient) doSearch(ctx context.Context, query string, dataTypes []str
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "Recomp/1.0")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("error connectant amb USDA API: %w", err)
+		safeErr := redactUSDAError(err)
+		log.Printf("usda search connect error method=POST query=%q demo_key=%t err=%v", query, c.IsUsingDemoKey(), safeErr)
+		return nil, fmt.Errorf("error connectant amb USDA API: %w", safeErr)
 	}
 	defer resp.Body.Close()
 
@@ -205,15 +299,26 @@ func (c *USDAClient) doSearch(ctx context.Context, query string, dataTypes []str
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode == http.StatusTooManyRequests {
-		return nil, fmt.Errorf("límit de peticions assolit a USDA API (HTTP 429)")
+	if resp.StatusCode == http.StatusBadRequest {
+		// USDA's gateway occasionally rejects POST JSON with 400; retry once via clean GET.
+		if getFoods, getErr := c.doSearchGet(ctx, query); getErr == nil {
+			log.Printf("usda search POST returned HTTP 400 for query=%q; GET fallback succeeded (results=%d)", query, len(getFoods))
+			return getFoods, nil
+		} else {
+			postErr := parseUSDAErrorBody(resp.StatusCode, respBytes)
+			log.Printf("usda search failed query=%q demo_key=%t post_err=%v get_err=%v", query, c.IsUsingDemoKey(), postErr, getErr)
+			return nil, postErr
+		}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("error USDA API (HTTP %d)", resp.StatusCode)
+		apiErr := parseUSDAErrorBody(resp.StatusCode, respBytes)
+		log.Printf("usda search failed method=POST query=%q status=%d demo_key=%t err=%v", query, resp.StatusCode, c.IsUsingDemoKey(), apiErr)
+		return nil, apiErr
 	}
 
 	var parsed usdaSearchResponse
 	if err := json.Unmarshal(respBytes, &parsed); err != nil {
+		log.Printf("usda search invalid JSON method=POST query=%q err=%v", query, err)
 		return nil, fmt.Errorf("resposta JSON no vàlida de USDA API: %w", err)
 	}
 	return parsed.Foods, nil
@@ -498,6 +603,7 @@ func (c *USDAClient) ValidateItems(ctx context.Context, items []MealCompositionI
 	var wg sync.WaitGroup
 	var errMu sync.Mutex
 	var firstErr string
+	var usedLocalFallback bool
 
 	for i, item := range items {
 		wg.Add(1)
@@ -529,7 +635,15 @@ func (c *USDAClient) ValidateItems(ctx context.Context, items []MealCompositionI
 						firstErr = err.Error()
 					}
 					errMu.Unlock()
-				} else if match != nil {
+					// Fall back to curated official USDA SR Legacy reference ONLY on live API error.
+					if localMatch := lookupLocalUSDAReference(query); localMatch != nil {
+						match = localMatch
+						errMu.Lock()
+						usedLocalFallback = true
+						errMu.Unlock()
+					}
+				}
+				if match != nil {
 					factor := float64(it.EstimatedGrams) / 100.0
 					out.Kcal = int(math.Round(match.Per100g.Kcal * factor))
 					out.ProteinG = round1(match.Per100g.ProteinG * factor)
@@ -562,7 +676,15 @@ func (c *USDAClient) ValidateItems(ctx context.Context, items []MealCompositionI
 	totals.ProteinG = round1(totals.ProteinG)
 	totals.CarbsG = round1(totals.CarbsG)
 	totals.FatG = round1(totals.FatG)
-	summary.Warning = firstErr
+	if firstErr != "" {
+		log.Printf("usda validate degraded total=%d validated=%d fallback=%d local_ref=%t demo_key=%t err=%s",
+			summary.TotalItems, summary.ValidatedItems, summary.FallbackItems, usedLocalFallback, summary.UsingDemoKey, firstErr)
+	}
+	if firstErr != "" && usedLocalFallback {
+		summary.Warning = fmt.Sprintf("API USDA en directe no disponible (%s); s'han usat valors oficials USDA locals quan ha estat possible.", firstErr)
+	} else {
+		summary.Warning = firstErr
+	}
 
 	return validated, totals, summary
 }

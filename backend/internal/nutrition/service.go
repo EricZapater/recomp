@@ -457,6 +457,16 @@ func (s *Service) AnalyzeMeal(ctx context.Context, userID, description, mealType
 		return nil, fmt.Errorf("error carregant esquema meal_composition_schema.json: %w", err)
 	}
 
+	var inputSummary string
+	switch {
+	case photoKeyPtr != nil && cleanDesc != "":
+		inputSummary = truncateSummary(fmt.Sprintf("Foto + \"%s\"", cleanDesc), 160)
+	case photoKeyPtr != nil || imageReader != nil:
+		inputSummary = "Foto de l'àpat"
+	default:
+		inputSummary = truncateSummary(fmt.Sprintf("\"%s\"", cleanDesc), 160)
+	}
+
 	agreed, consensusSummary, err := s.runMealConsensus(
 		ctx,
 		aiMode,
@@ -466,6 +476,26 @@ func (s *Service) AnalyzeMeal(ctx context.Context, userID, description, mealType
 		json.RawMessage(schemaBytes),
 	)
 	if err != nil {
+		log.Printf("meal consensus failed user_id=%s ai_mode=%s iterations=%d duration_ms=%d err=%v",
+			userID, aiMode, consensusSummary.Iterations, time.Since(startedAt).Milliseconds(), err)
+		if s.consensusLogs != nil {
+			if _, logErr := s.consensusLogs.Record(ctx, ai.ConsensusLogEntry{
+				UserID:        userID,
+				TaskType:      ai.ConsensusTaskMeal,
+				AIMode:        aiMode,
+				Providers:     consensusSummary.Providers,
+				Iterations:    consensusSummary.Iterations,
+				MaxIterations: consensusSummary.MaxIterations,
+				Agreed:        false,
+				InputSummary:  inputSummary,
+				ResultSummary: truncateSummary("Error: "+err.Error(), 220),
+				Rounds:        consensusSummary.Rounds,
+				FinalResult:   map[string]any{"error": err.Error()},
+				DurationMS:    int(time.Since(startedAt).Milliseconds()),
+			}); logErr != nil {
+				log.Printf("error registrant log de consens fallit d'àpat: %v", logErr)
+			}
+		}
 		return nil, err
 	}
 
@@ -514,15 +544,6 @@ func (s *Service) AnalyzeMeal(ctx context.Context, userID, description, mealType
 
 	var consensusLogID *int64
 	if s.consensusLogs != nil {
-		var inputSummary string
-		switch {
-		case photoKeyPtr != nil && cleanDesc != "":
-			inputSummary = truncateSummary(fmt.Sprintf("Foto + \"%s\"", cleanDesc), 160)
-		case photoKeyPtr != nil || imageReader != nil:
-			inputSummary = "Foto de l'àpat"
-		default:
-			inputSummary = truncateSummary(fmt.Sprintf("\"%s\"", cleanDesc), 160)
-		}
 		resultSummary := fmt.Sprintf(
 			"%d kcal · %.1fP · %.1fC · %.1fG (USDA %d/%d)",
 			totals.Kcal, totals.ProteinG, totals.CarbsG, totals.FatG,

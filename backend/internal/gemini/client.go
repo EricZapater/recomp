@@ -144,6 +144,7 @@ type Client struct {
 	apiKey     string
 	baseURL    string
 	httpClient *http.Client
+	retryDelay time.Duration
 }
 
 // NewClient creates a Gemini Client using the default v1beta endpoint.
@@ -157,6 +158,7 @@ func NewClient(apiKey string) *Client {
 			Timeout:   120 * time.Second,
 			Transport: transport,
 		},
+		retryDelay: 500 * time.Millisecond,
 	}
 }
 
@@ -178,10 +180,60 @@ func NewClientWithBaseURL(apiKey, baseURL string) *Client {
 // NewClientWithHTTPClient creates a Gemini Client with a custom http.Client (useful for tests).
 func NewClientWithHTTPClient(apiKey, baseURL string, httpClient *http.Client) *Client {
 	c := NewClientWithBaseURL(apiKey, baseURL)
+	c.retryDelay = 0
 	if httpClient != nil {
 		c.httpClient = httpClient
 	}
 	return c
+}
+
+func isRetriableStatus(statusCode int) bool {
+	switch statusCode {
+	case http.StatusTooManyRequests,
+		http.StatusInternalServerError,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
+func isModelFallbackStatus(statusCode int) bool {
+	return statusCode == http.StatusNotFound || isRetriableStatus(statusCode)
+}
+
+func modelFallbackChain(primary string) []string {
+	var extras []string
+	if strings.Contains(strings.ToLower(primary), "lite") {
+		extras = []string{"gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-3-flash-preview"}
+	} else {
+		extras = []string{"gemini-3-flash-preview", "gemini-3.1-flash-lite", "gemini-flash-lite-latest"}
+	}
+	chain := make([]string, 0, len(extras)+1)
+	seen := make(map[string]bool, len(extras)+1)
+	for _, m := range append([]string{primary}, extras...) {
+		if m != "" && !seen[m] {
+			seen[m] = true
+			chain = append(chain, m)
+		}
+	}
+	return chain
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // IsConfigured reports whether an API key is configured.
@@ -344,6 +396,44 @@ func (c *Client) GenerateStructuredJSON(
 		}
 	}
 
+	chain := modelFallbackChain(cleanModel)
+	var lastErr error
+	for i, modelName := range chain {
+		raw, status, callErr := c.doStructuredAttempt(ctx, modelName, systemPrompt, inputItems, normSchema)
+		if callErr == nil {
+			return raw, nil
+		}
+		lastErr = callErr
+		if i == 0 && isRetriableStatus(status) {
+			if err := sleepWithContext(ctx, c.retryDelay); err != nil {
+				return nil, lastErr
+			}
+			raw2, status2, callErr2 := c.doStructuredAttempt(ctx, modelName, systemPrompt, inputItems, normSchema)
+			if callErr2 == nil {
+				return raw2, nil
+			}
+			lastErr = callErr2
+			status = status2
+		}
+		if !isModelFallbackStatus(status) {
+			log.Printf("gemini structured error model=%s status=%d err=%v", modelName, status, lastErr)
+			return nil, lastErr
+		}
+		if i+1 < len(chain) {
+			log.Printf("gemini structured %s failed (HTTP %d); falling back to %s", modelName, status, chain[i+1])
+		}
+	}
+	log.Printf("gemini structured exhausted chain=%v last_err=%v", chain, lastErr)
+	return nil, lastErr
+}
+
+func (c *Client) doStructuredAttempt(
+	ctx context.Context,
+	cleanModel string,
+	systemPrompt string,
+	inputItems []interactionInputItem,
+	normSchema json.RawMessage,
+) (json.RawMessage, int, error) {
 	storeFalse := false
 	reqBody := interactionRequest{
 		Model:             cleanModel,
@@ -359,26 +449,26 @@ func (c *Client) GenerateStructuredJSON(
 
 	payload, err := json.Marshal(reqBody)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	endpoint := fmt.Sprintf("%s/interactions", c.baseURL)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-goog-api-key", c.apiKey)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("error connectant amb Gemini Interactions API: %w", err)
+		return nil, 0, fmt.Errorf("error connectant amb Gemini Interactions API: %w", err)
 	}
 	defer resp.Body.Close()
 
 	respBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
+		return nil, resp.StatusCode, err
 	}
 
 	var parsed interactionResponse
@@ -386,26 +476,29 @@ func (c *Client) GenerateStructuredJSON(
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if parsed.Error != nil && parsed.Error.Message != "" {
-			return nil, fmt.Errorf("error Gemini API (%d): %s", resp.StatusCode, parsed.Error.Message)
+			return nil, resp.StatusCode, fmt.Errorf("error Gemini API (%d): %s", resp.StatusCode, parsed.Error.Message)
 		}
-		return nil, fmt.Errorf("error Gemini API (HTTP %d): %s", resp.StatusCode, string(respBytes))
+		return nil, resp.StatusCode, fmt.Errorf("error Gemini API (HTTP %d): %s", resp.StatusCode, string(respBytes))
 	}
 
 	text := extractTextFromInteraction(&parsed)
 	rawText := stripMarkdownFences(text)
 	if rawText == "" {
-		return nil, fmt.Errorf("resposta buida de Gemini Interactions API")
+		return nil, resp.StatusCode, fmt.Errorf("resposta buida de Gemini Interactions API")
 	}
 	if !json.Valid([]byte(rawText)) {
-		return nil, fmt.Errorf("la resposta de Gemini no és JSON vàlid")
+		return nil, resp.StatusCode, fmt.Errorf("la resposta de Gemini no és JSON vàlid")
 	}
-	return json.RawMessage(rawText), nil
+	return json.RawMessage(rawText), resp.StatusCode, nil
 }
 
 func extractTextFromInteraction(ir *interactionResponse) string {
 	var sb strings.Builder
 	collect := func(items []interactionItem) {
 		for _, item := range items {
+			if item.Type == "thought" {
+				continue
+			}
 			if item.Text != "" && (item.Type == "" || item.Type == "text" || item.Type == "model_output") {
 				sb.WriteString(item.Text)
 				continue
@@ -450,21 +543,7 @@ func (c *Client) StreamInteraction(
 		return nil, err
 	}
 
-	reqBody := interactionRequest{
-		Model:                 cleanModel,
-		SystemInstruction:     strings.TrimSpace(reqCfg.SystemInstruction),
-		Input:                 reqCfg.Input,
-		PreviousInteractionID: strings.TrimSpace(reqCfg.PreviousInteractionID),
-		Tools:                 reqCfg.Tools,
-		Stream:                true,
-		Store:                 reqCfg.Store,
-	}
-
-	payload, err := json.Marshal(reqBody)
-	if err != nil {
-		return nil, err
-	}
-
+	prevID := strings.TrimSpace(reqCfg.PreviousInteractionID)
 	streamCtx := ctx
 	var cancel context.CancelFunc
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
@@ -473,30 +552,95 @@ func (c *Client) StreamInteraction(
 	}
 
 	endpoint := fmt.Sprintf("%s/interactions?alt=sse", c.baseURL)
-	req, err := http.NewRequestWithContext(streamCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
+	openStream := func(modelName string) (*http.Response, error) {
+		reqBody := interactionRequest{
+			Model:                 modelName,
+			SystemInstruction:     strings.TrimSpace(reqCfg.SystemInstruction),
+			Input:                 reqCfg.Input,
+			PreviousInteractionID: prevID,
+			Tools:                 reqCfg.Tools,
+			Stream:                true,
+			Store:                 reqCfg.Store,
+		}
+		payload, err := json.Marshal(reqBody)
+		if err != nil {
+			return nil, err
+		}
+		req, err := http.NewRequestWithContext(streamCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "text/event-stream")
+		req.Header.Set("x-goog-api-key", c.apiKey)
+		return c.streamHTTPClient().Do(req)
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "text/event-stream")
-	req.Header.Set("x-goog-api-key", c.apiKey)
+
+	readStreamError := func(r *http.Response) error {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+		var errResp interactionResponse
+		if json.Unmarshal(body, &errResp) == nil && errResp.Error != nil && errResp.Error.Message != "" {
+			return fmt.Errorf("error Gemini API (%d): %s", r.StatusCode, errResp.Error.Message)
+		}
+		return fmt.Errorf("error Gemini API (HTTP %d): %s", r.StatusCode, string(body))
+	}
+
+	chain := []string{cleanModel}
+	if prevID == "" {
+		chain = modelFallbackChain(cleanModel)
+	}
 
 	startedAt := time.Now()
-	resp, err := c.streamHTTPClient().Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("error connectant amb Gemini Interactions API: %w", err)
+	var resp *http.Response
+	var lastErr error
+	for i, modelName := range chain {
+		r, doErr := openStream(modelName)
+		if doErr != nil {
+			log.Printf("gemini stream connect error model=%s err=%v", modelName, doErr)
+			return nil, fmt.Errorf("error connectant amb Gemini Interactions API: %w", doErr)
+		}
+		if r.StatusCode >= 200 && r.StatusCode < 300 {
+			resp = r
+			cleanModel = modelName
+			break
+		}
+		status := r.StatusCode
+		lastErr = readStreamError(r)
+		r.Body.Close()
+
+		if i == 0 && isRetriableStatus(status) {
+			if err := sleepWithContext(streamCtx, c.retryDelay); err != nil {
+				return nil, lastErr
+			}
+			r2, doErr2 := openStream(modelName)
+			if doErr2 != nil {
+				log.Printf("gemini stream connect error model=%s err=%v", modelName, doErr2)
+				return nil, fmt.Errorf("error connectant amb Gemini Interactions API: %w", doErr2)
+			}
+			if r2.StatusCode >= 200 && r2.StatusCode < 300 {
+				resp = r2
+				cleanModel = modelName
+				break
+			}
+			status = r2.StatusCode
+			lastErr = readStreamError(r2)
+			r2.Body.Close()
+		}
+		if !isModelFallbackStatus(status) {
+			log.Printf("gemini stream error model=%s status=%d err=%v", modelName, status, lastErr)
+			return nil, lastErr
+		}
+		if i+1 < len(chain) {
+			log.Printf("gemini stream %s failed (HTTP %d); falling back to %s", modelName, status, chain[i+1])
+		}
+	}
+	if resp == nil {
+		log.Printf("gemini stream exhausted chain=%v last_err=%v", chain, lastErr)
+		return nil, lastErr
 	}
 	defer resp.Body.Close()
 
 	contentType := resp.Header.Get("Content-Type")
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		var errResp interactionResponse
-		if json.Unmarshal(body, &errResp) == nil && errResp.Error != nil && errResp.Error.Message != "" {
-			return nil, fmt.Errorf("error Gemini API (%d): %s", resp.StatusCode, errResp.Error.Message)
-		}
-		return nil, fmt.Errorf("error Gemini API (HTTP %d): %s", resp.StatusCode, string(body))
-	}
 
 	result := &InteractionStreamResult{}
 	var fullText strings.Builder

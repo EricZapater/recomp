@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 
@@ -189,6 +190,7 @@ func (r *Router) RunStructuredProvider(
 		RawJSON:  raw,
 	}
 	if callErr != nil {
+		log.Printf("ai structured provider failed provider=%s model=%s task=%s err=%v", provider, model, task, callErr)
 		out.Error = callErr.Error()
 	}
 	return out

@@ -387,3 +387,107 @@ func TestGenerateStructuredJSONDocumentPDF(t *testing.T) {
 		t.Fatalf("unexpected output: %s", string(out))
 	}
 }
+
+func TestGenerateStructuredJSONFallbackOn503(t *testing.T) {
+	var seenModels []string
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body, _ := io.ReadAll(r.Body)
+			var req map[string]any
+			_ = json.Unmarshal(body, &req)
+			model, _ := req["model"].(string)
+			seenModels = append(seenModels, model)
+
+			if model == "gemini-3.5-flash-lite" {
+				return &http.Response{
+					StatusCode: http.StatusServiceUnavailable,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"high demand","code":"service_unavailable"}}`)),
+				}, nil
+			}
+			// Return a thought step before model_output to verify thought text is skipped.
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body: io.NopCloser(strings.NewReader(`{
+					"status":"completed",
+					"steps":[
+						{"type":"thought","text":"NOT_JSON_THOUGHT"},
+						{"type":"model_output","content":[{"type":"text","text":"{\"ok\":true,\"model\":\"fallback\"}"}]}
+					]
+				}`)),
+			}, nil
+		}),
+	}
+
+	client := NewClientWithHTTPClient("secret-key", "https://gemini.test", httpClient)
+	out, err := client.GenerateStructuredJSON(
+		context.Background(),
+		"gemini-3.5-flash-lite",
+		"sys",
+		[]Part{NewTextPart("hi")},
+		json.RawMessage(`{"type":"OBJECT"}`),
+	)
+	if err != nil {
+		t.Fatalf("expected fallback to succeed, got %v", err)
+	}
+	if string(out) != `{"ok":true,"model":"fallback"}` {
+		t.Fatalf("unexpected output: %s", string(out))
+	}
+	if len(seenModels) != 3 || seenModels[0] != "gemini-3.5-flash-lite" || seenModels[1] != "gemini-3.5-flash-lite" || seenModels[2] != "gemini-3.1-flash-lite" {
+		t.Fatalf("expected retry on primary then fallback to gemini-3.1-flash-lite, got %v", seenModels)
+	}
+}
+
+func TestStreamInteractionFallbackOn503(t *testing.T) {
+	var seenModels []string
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body, _ := io.ReadAll(r.Body)
+			var req map[string]any
+			_ = json.Unmarshal(body, &req)
+			model, _ := req["model"].(string)
+			seenModels = append(seenModels, model)
+
+			if model == "gemini-3.5-flash" {
+				return &http.Response{
+					StatusCode: http.StatusServiceUnavailable,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"high demand"}}`)),
+				}, nil
+			}
+			sse := strings.Join([]string{
+				`event: step.delta`,
+				`data: {"event_type":"step.delta","delta":{"type":"text","text":"Tot llest!"}}`,
+				``,
+				`event: interaction.completed`,
+				`data: {"event_type":"interaction.completed","interaction":{"id":"int_fb","status":"completed"}}`,
+				``,
+			}, "\n")
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(sse)),
+			}, nil
+		}),
+	}
+
+	client := NewClientWithHTTPClient("secret-key", "https://gemini.test", httpClient)
+	res, err := client.StreamInteraction(
+		context.Background(),
+		InteractionStreamRequest{
+			Model: "gemini-3.5-flash",
+			Input: []StepInput{NewTextStep("user_input", "Hola")},
+		},
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("expected stream fallback to succeed, got %v", err)
+	}
+	if res.FullText != "Tot llest!" || res.InteractionID != "int_fb" {
+		t.Fatalf("unexpected stream result: %+v", res)
+	}
+	if len(seenModels) != 3 || seenModels[2] != "gemini-3-flash-preview" {
+		t.Fatalf("expected retry then fallback to gemini-3-flash-preview, got %v", seenModels)
+	}
+}

@@ -123,9 +123,6 @@ func (s *Service) runBodyConsensus(
 	}
 
 	outcomes, err := s.aiRouter.RunStructured(ctx, aiMode, "progress", initialPrompt, baseParts, schemaBytes)
-	if err != nil {
-		return BodyProgressAIResult{}, summary, err
-	}
 
 	type activeState struct {
 		provider string
@@ -151,7 +148,17 @@ func (s *Service) runBodyConsensus(
 		}
 	}
 
+	if err != nil {
+		round1.Summary = "Error a la ronda inicial: " + err.Error()
+		summary.Rounds = append(summary.Rounds, round1)
+		summary.Iterations = 1
+		return BodyProgressAIResult{}, summary, err
+	}
+
 	if len(actives) == 0 {
+		round1.Summary = "Cap proveïdor d'IA ha retornat un informe visual vàlid."
+		summary.Rounds = append(summary.Rounds, round1)
+		summary.Iterations = 1
 		return BodyProgressAIResult{}, summary, fmt.Errorf("cap proveïdor d'IA ha retornat un informe visual vàlid")
 	}
 
