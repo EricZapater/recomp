@@ -119,7 +119,7 @@ var usdaPreferredDataTypes = []string{"Foundation", "SR Legacy", "Survey (FNDDS)
 
 var usdaStopwords = map[string]bool{
 	"with": true, "and": true, "of": true, "in": true, "the": true, "a": true, "an": true, "or": true, "to": true, "for": true, "on": true, "at": true,
-	"de": true, "la": true, "el": true, "amb": true, "i": true,
+	"de": true, "la": true, "el": true, "amb": true, "i": true, "generic": true,
 }
 
 var usdaCookedWords = map[string]bool{

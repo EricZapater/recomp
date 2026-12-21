@@ -26,6 +26,9 @@ func NewRepository(db *sql.DB) *Repository {
 }
 
 func (r *Repository) GetUserTimezone(ctx context.Context, userID string) string {
+	if r == nil || r.db == nil {
+		return "Europe/Madrid"
+	}
 	var tz string
 	err := r.db.QueryRowContext(ctx, `SELECT timezone FROM user_settings WHERE user_id = $1`, userID).Scan(&tz)
 	if err != nil || strings.TrimSpace(tz) == "" {
@@ -35,6 +38,9 @@ func (r *Repository) GetUserTimezone(ctx context.Context, userID string) string 
 }
 
 func (r *Repository) GetUserAIMode(ctx context.Context, userID string) string {
+	if r == nil || r.db == nil {
+		return "dual"
+	}
 	var mode string
 	err := r.db.QueryRowContext(ctx, `SELECT ai_mode FROM user_settings WHERE user_id = $1`, userID).Scan(&mode)
 	if err != nil || strings.TrimSpace(mode) == "" {
@@ -344,7 +350,9 @@ func scanCarb(s scanner) (CarbEquivalent, error) {
 func (r *Repository) ListMealsByRange(ctx context.Context, userID string, start, end time.Time) ([]Meal, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, user_id::text, eaten_at, meal_type, template_id, user_description, photo_key,
-		       kcal, protein_g, carbs_g, fat_g, is_verified, created_at, updated_at
+		       kcal, protein_g, carbs_g, fat_g, is_verified,
+		       analysis_status, analysis_error, analysis_attempts, analysis_log_id,
+		       created_at, updated_at
 		FROM meals
 		WHERE user_id = $1 AND eaten_at >= $2 AND eaten_at < $3
 		ORDER BY eaten_at ASC, id ASC`,
@@ -375,7 +383,7 @@ func (r *Repository) ListRecentMeals(ctx context.Context, userID string, since t
 		       MAX(eaten_at) AS last_eaten_at,
 		       COUNT(*)::int AS times_logged
 		FROM meals
-		WHERE user_id = $1 AND eaten_at >= $2
+		WHERE user_id = $1 AND eaten_at >= $2 AND analysis_status = 'completed'
 		GROUP BY meal_type, LOWER(TRIM(COALESCE(user_description, ''))), kcal, protein_g, carbs_g, fat_g
 		ORDER BY MAX(eaten_at) DESC
 		LIMIT $3`,
@@ -413,13 +421,19 @@ func (r *Repository) CreateMeal(ctx context.Context, m Meal) (*Meal, error) {
 	if len(m.AIRawJSON) > 0 && string(m.AIRawJSON) != "null" {
 		aiRawArg = m.AIRawJSON
 	}
+	status := m.AnalysisStatus
+	if status == "" {
+		status = MealAnalysisCompleted
+	}
 	row := r.db.QueryRowContext(ctx, `
-		INSERT INTO meals (user_id, eaten_at, meal_type, template_id, user_description, photo_key, kcal, protein_g, carbs_g, fat_g, ai_raw_json, is_verified)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		INSERT INTO meals (user_id, eaten_at, meal_type, template_id, user_description, photo_key, kcal, protein_g, carbs_g, fat_g, ai_raw_json, is_verified, analysis_status)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		RETURNING id, user_id::text, eaten_at, meal_type, template_id, user_description, photo_key,
-		          kcal, protein_g, carbs_g, fat_g, is_verified, created_at, updated_at`,
+		          kcal, protein_g, carbs_g, fat_g, is_verified,
+		          analysis_status, analysis_error, analysis_attempts, analysis_log_id,
+		          created_at, updated_at`,
 		m.UserID, m.EatenAt, m.MealType, m.TemplateID, m.UserDescription, m.PhotoKey,
-		m.Kcal, m.ProteinG, m.CarbsG, m.FatG, aiRawArg, m.IsVerified,
+		m.Kcal, m.ProteinG, m.CarbsG, m.FatG, aiRawArg, m.IsVerified, status,
 	)
 	created, err := scanMeal(row)
 	if err != nil {
@@ -429,16 +443,24 @@ func (r *Repository) CreateMeal(ctx context.Context, m Meal) (*Meal, error) {
 }
 
 func (r *Repository) UpdateMeal(ctx context.Context, m Meal) (*Meal, error) {
+	status := m.AnalysisStatus
+	if status == "" {
+		status = MealAnalysisCompleted
+	}
 	row := r.db.QueryRowContext(ctx, `
 		UPDATE meals
 		SET eaten_at = $3, meal_type = $4, user_description = $5,
 		    kcal = $6, protein_g = $7, carbs_g = $8, fat_g = $9, is_verified = $10,
+		    analysis_status = $11, analysis_error = $12, analysis_next_retry_at = NULL,
 		    updated_at = NOW()
 		WHERE user_id = $1 AND id = $2
 		RETURNING id, user_id::text, eaten_at, meal_type, template_id, user_description, photo_key,
-		          kcal, protein_g, carbs_g, fat_g, is_verified, created_at, updated_at`,
+		          kcal, protein_g, carbs_g, fat_g, is_verified,
+		          analysis_status, analysis_error, analysis_attempts, analysis_log_id,
+		          created_at, updated_at`,
 		m.UserID, m.ID, m.EatenAt, m.MealType, m.UserDescription,
 		m.Kcal, m.ProteinG, m.CarbsG, m.FatG, m.IsVerified,
+		status, m.AnalysisError,
 	)
 	updated, err := scanMeal(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -453,7 +475,9 @@ func (r *Repository) UpdateMeal(ctx context.Context, m Meal) (*Meal, error) {
 func (r *Repository) GetMeal(ctx context.Context, userID string, id int64) (*Meal, error) {
 	row := r.db.QueryRowContext(ctx, `
 		SELECT id, user_id::text, eaten_at, meal_type, template_id, user_description, photo_key,
-		       kcal, protein_g, carbs_g, fat_g, is_verified, created_at, updated_at
+		       kcal, protein_g, carbs_g, fat_g, is_verified,
+		       analysis_status, analysis_error, analysis_attempts, analysis_log_id,
+		       created_at, updated_at
 		FROM meals
 		WHERE user_id = $1 AND id = $2`,
 		userID, id,
@@ -466,6 +490,163 @@ func (r *Repository) GetMeal(ctx context.Context, userID string, id int64) (*Mea
 		return nil, err
 	}
 	return &m, nil
+}
+
+func (r *Repository) ResetStaleProcessingMeals(ctx context.Context, olderThan time.Duration) (int64, error) {
+	res, err := r.db.ExecContext(ctx, `
+		UPDATE meals
+		SET analysis_status = 'pending',
+		    analysis_next_retry_at = NULL,
+		    updated_at = NOW()
+		WHERE analysis_status = 'processing'
+		  AND updated_at < $1`,
+		time.Now().Add(-olderThan),
+	)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
+func (r *Repository) ListPendingMealsForToday(ctx context.Context, maxAttempts int, limit int) ([]int64, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT m.id
+		FROM meals m
+		LEFT JOIN user_settings us ON us.user_id = m.user_id
+		WHERE m.analysis_status IN ('pending', 'failed')
+		  AND m.analysis_attempts < $1
+		  AND (m.analysis_next_retry_at IS NULL OR m.analysis_next_retry_at <= NOW())
+		  AND DATE(m.eaten_at AT TIME ZONE COALESCE(NULLIF(us.timezone, ''), 'Europe/Madrid')) =
+		      DATE(NOW() AT TIME ZONE COALESCE(NULLIF(us.timezone, ''), 'Europe/Madrid'))
+		ORDER BY m.eaten_at ASC, m.id ASC
+		LIMIT $2`,
+		maxAttempts, limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	ids := make([]int64, 0)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func (r *Repository) ClaimMealForAnalysis(ctx context.Context, mealID int64) (*Meal, error) {
+	row := r.db.QueryRowContext(ctx, `
+		UPDATE meals
+		SET analysis_status = 'processing',
+		    analysis_attempts = analysis_attempts + 1,
+		    analysis_next_retry_at = NULL,
+		    updated_at = NOW()
+		WHERE id = $1
+		  AND analysis_status IN ('pending', 'failed')
+		RETURNING id, user_id::text, eaten_at, meal_type, template_id, user_description, photo_key,
+		          kcal, protein_g, carbs_g, fat_g, is_verified,
+		          analysis_status, analysis_error, analysis_attempts, analysis_log_id,
+		          created_at, updated_at`,
+		mealID,
+	)
+	m, err := scanMeal(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+func (r *Repository) MarkMealPendingForRetry(ctx context.Context, userID string, mealID int64) (*Meal, error) {
+	row := r.db.QueryRowContext(ctx, `
+		UPDATE meals
+		SET analysis_status = 'pending',
+		    analysis_error = NULL,
+		    analysis_attempts = 0,
+		    analysis_next_retry_at = NULL,
+		    updated_at = NOW()
+		WHERE user_id = $1 AND id = $2
+		  AND analysis_status <> 'processing'
+		RETURNING id, user_id::text, eaten_at, meal_type, template_id, user_description, photo_key,
+		          kcal, protein_g, carbs_g, fat_g, is_verified,
+		          analysis_status, analysis_error, analysis_attempts, analysis_log_id,
+		          created_at, updated_at`,
+		userID, mealID,
+	)
+	m, err := scanMeal(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r.GetMeal(ctx, userID, mealID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+func (r *Repository) CompleteMealAnalysis(
+	ctx context.Context,
+	mealID int64,
+	userID string,
+	desc *string,
+	kcal int,
+	protein, carbs, fat float64,
+	rawJSON json.RawMessage,
+	logID *int64,
+) (bool, error) {
+	var aiRawArg any
+	if len(rawJSON) > 0 && string(rawJSON) != "null" {
+		aiRawArg = rawJSON
+	}
+	res, err := r.db.ExecContext(ctx, `
+		UPDATE meals
+		SET user_description = COALESCE($3, user_description),
+		    kcal = $4,
+		    protein_g = $5,
+		    carbs_g = $6,
+		    fat_g = $7,
+		    ai_raw_json = $8,
+		    analysis_status = 'completed',
+		    analysis_error = NULL,
+		    analysis_next_retry_at = NULL,
+		    analysis_log_id = $9,
+		    is_verified = TRUE,
+		    updated_at = NOW()
+		WHERE id = $1 AND user_id = $2 AND analysis_status = 'processing'`,
+		mealID, userID, desc, kcal, protein, carbs, fat, aiRawArg, logID,
+	)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func (r *Repository) FailMealAnalysis(
+	ctx context.Context,
+	mealID int64,
+	userID string,
+	errMsg string,
+	nextRetryAt *time.Time,
+	logID *int64,
+) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE meals
+		SET analysis_status = 'failed',
+		    analysis_error = $3,
+		    analysis_next_retry_at = $4,
+		    analysis_log_id = COALESCE($5, analysis_log_id),
+		    updated_at = NOW()
+		WHERE id = $1 AND user_id = $2 AND analysis_status = 'processing'`,
+		mealID, userID, errMsg, nextRetryAt, logID,
+	)
+	return err
 }
 
 func (r *Repository) DeleteMeal(ctx context.Context, userID string, id int64) (photoKey string, err error) {
@@ -490,11 +671,13 @@ func (r *Repository) DeleteMeal(ctx context.Context, userID string, id int64) (p
 
 func scanMeal(s scanner) (Meal, error) {
 	var m Meal
-	var tplID sql.NullInt64
-	var desc, photoKey sql.NullString
+	var tplID, logID sql.NullInt64
+	var desc, photoKey, analysisErr sql.NullString
 	err := s.Scan(
 		&m.ID, &m.UserID, &m.EatenAt, &m.MealType, &tplID, &desc, &photoKey,
-		&m.Kcal, &m.ProteinG, &m.CarbsG, &m.FatG, &m.IsVerified, &m.CreatedAt, &m.UpdatedAt,
+		&m.Kcal, &m.ProteinG, &m.CarbsG, &m.FatG, &m.IsVerified,
+		&m.AnalysisStatus, &analysisErr, &m.AnalysisAttempts, &logID,
+		&m.CreatedAt, &m.UpdatedAt,
 	)
 	if err != nil {
 		return m, err
@@ -507,6 +690,15 @@ func scanMeal(s scanner) (Meal, error) {
 	}
 	if photoKey.Valid && photoKey.String != "" {
 		m.PhotoKey = &photoKey.String
+	}
+	if m.AnalysisStatus == "" {
+		m.AnalysisStatus = MealAnalysisCompleted
+	}
+	if analysisErr.Valid && analysisErr.String != "" {
+		m.AnalysisError = &analysisErr.String
+	}
+	if logID.Valid && logID.Int64 > 0 {
+		m.AnalysisLogID = &logID.Int64
 	}
 	return m, nil
 }

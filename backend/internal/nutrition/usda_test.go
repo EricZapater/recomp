@@ -385,3 +385,26 @@ func TestRedactUSDAErrorHidesAPIKey(t *testing.T) {
 		t.Fatalf("expected api_key=REDACTED in error message, got %q", msg)
 	}
 }
+
+func TestUSDALocalReferenceMatchesCoffeeWaterWhey(t *testing.T) {
+	cases := []struct {
+		query string
+		want  int
+	}{
+		{"coffee instant powder", 171892},
+		{"water generic", 173647},
+		{"whey protein powder isolate", 173170},
+	}
+	for _, tc := range cases {
+		match := lookupLocalUSDAReference(tc.query)
+		if match == nil {
+			t.Fatalf("expected local USDA match for %q, got nil", tc.query)
+		}
+		if match.FdcID != tc.want {
+			t.Fatalf("lookupLocalUSDAReference(%q) = fdcId %d (%s), want %d", tc.query, match.FdcID, match.Description, tc.want)
+		}
+	}
+	if w := lookupLocalUSDAReference("water generic"); w.Per100g.Kcal != 0 {
+		t.Fatalf("expected 0 kcal for water, got %+v", w.Per100g)
+	}
+}

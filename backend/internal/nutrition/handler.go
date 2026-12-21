@@ -255,6 +255,50 @@ func (h *Handler) DeleteMeal(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
+func (h *Handler) QuickLogMeal(c *gin.Context) {
+	userID := c.GetString("user_id")
+	description := c.PostForm("description")
+	mealType := c.PostForm("meal_type")
+	eatenAt := c.PostForm("eaten_at")
+
+	var imageReader io.Reader
+	fileHeader, err := c.FormFile("image")
+	if err == nil && fileHeader != nil {
+		f, openErr := fileHeader.Open()
+		if openErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "No s'ha pogut llegir la imatge pujada"})
+			return
+		}
+		defer f.Close()
+		imageReader = f
+	}
+
+	created, err := h.service.QuickLogMeal(c.Request.Context(), userID, description, mealType, eatenAt, imageReader)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusCreated, created)
+}
+
+func (h *Handler) TriggerMealAnalysis(c *gin.Context) {
+	id, ok := parseIDParam(c)
+	if !ok {
+		return
+	}
+	userID := c.GetString("user_id")
+	updated, err := h.service.TriggerMealAnalysis(c.Request.Context(), userID, id)
+	if errors.Is(err, ErrMealNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusAccepted, updated)
+}
+
 func (h *Handler) AnalyzeMeal(c *gin.Context) {
 	userID := c.GetString("user_id")
 	description := c.PostForm("description")

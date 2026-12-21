@@ -10,6 +10,7 @@ import {
   Flame,
   Footprints,
   HardDrive,
+  Loader2,
   Pencil,
   Plus,
   Trophy,
@@ -147,6 +148,26 @@ export function DashboardPage() {
       active = false;
     };
   }, [selectedDate]);
+
+  useEffect(() => {
+    const hasActivePending = data?.meals.some(
+      (m) => m.analysis_status === 'pending' || m.analysis_status === 'processing',
+    );
+    if (!hasActivePending) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      fetchDashboard(selectedDate)
+        .then((res) => setData(res))
+        .catch(() => {
+          // ignore transient polling errors
+        });
+    }, 5000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [data, selectedDate]);
 
   useEffect(() => {
     let active = true;
@@ -603,27 +624,58 @@ export function DashboardPage() {
               </div>
             ) : (
               <ul className="divide-y divide-slate-800/80">
-                {data.meals.map((m) => (
-                  <li key={m.id} className="flex items-center justify-between gap-3 py-2.5">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
-                          {MEAL_TYPE_LABELS[m.meal_type]}
-                        </span>
-                        <span className="text-[11px] text-slate-500">{toLocalTimeHHMM(m.eaten_at)}</span>
+                {data.meals.map((m) => {
+                  const status = m.analysis_status ?? 'completed';
+                  const isPending = status === 'pending';
+                  const isProcessing = status === 'processing';
+                  const isFailed = status === 'failed';
+                  const isActiveAnalysis = isPending || isProcessing;
+
+                  return (
+                    <li key={m.id} className="flex items-center justify-between gap-3 py-2.5">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+                            {MEAL_TYPE_LABELS[m.meal_type]}
+                          </span>
+                          <span className="text-[11px] text-slate-500">{toLocalTimeHHMM(m.eaten_at)}</span>
+                          {isPending && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                              <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+                              Pendent IA
+                            </span>
+                          )}
+                          {isProcessing && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                              <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+                              Analitzant...
+                            </span>
+                          )}
+                          {isFailed && (
+                            <span className="inline-flex items-center rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
+                              Error IA
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 truncate text-sm text-slate-200">
+                          {m.user_description || MEAL_TYPE_LABELS[m.meal_type]}
+                        </p>
                       </div>
-                      <p className="mt-0.5 truncate text-sm text-slate-200">
-                        {m.user_description || MEAL_TYPE_LABELS[m.meal_type]}
-                      </p>
-                    </div>
-                    <div className="shrink-0 text-right tabular-nums">
-                      <p className="text-sm font-semibold text-white">{m.kcal} kcal</p>
-                      <p className="text-[11px] text-slate-400">
-                        P {m.protein_g}g · C {m.carbs_g}g · G {m.fat_g}g
-                      </p>
-                    </div>
-                  </li>
-                ))}
+                      <div className="shrink-0 text-right tabular-nums">
+                        {isActiveAnalysis ? (
+                          <p className="text-xs italic text-slate-400">Calculant...</p>
+                        ) : (
+                          <>
+                            <p className="text-sm font-semibold text-white">{m.kcal} kcal</p>
+                            <p className="text-[11px] text-slate-400">
+                              P {m.protein_g}g · C {m.carbs_g}g · G {m.fat_g}g
+                            </p>
+                          </>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </section>

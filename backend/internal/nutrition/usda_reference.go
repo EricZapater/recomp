@@ -50,7 +50,7 @@ var localUSDAReferenceFoods = []localUSDAFood{
 	{171265, "Milk, reduced fat, fluid, 2% milkfat", MacroPer100g{50, 3.3, 4.8, 2.0}, []string{"semi skimmed milk", "milk 2%", "milk"}},
 	{171267, "Milk, nonfat, fluid, with added vitamin A and vitamin D", MacroPer100g{34, 3.4, 5.0, 0.1}, []string{"skim milk", "skimmed milk", "nonfat milk"}},
 	{173410, "Butter, salted", MacroPer100g{717, 0.9, 0.1, 81.1}, []string{"butter"}},
-	{173170, "Beverages, Whey protein powder, isolate", MacroPer100g{370, 80.0, 6.0, 3.0}, []string{"whey protein", "protein powder", "whey isolate"}},
+	{173170, "Beverages, Whey protein powder, isolate", MacroPer100g{370, 80.0, 6.0, 3.0}, []string{"whey protein", "whey protein powder", "whey protein powder isolate", "protein powder", "whey isolate"}},
 	{174741, "Cheese, parmesan, grated", MacroPer100g{420, 28.4, 13.9, 27.8}, []string{"parmesan cheese", "parmesan"}},
 
 	// Grains, starches & legumes
@@ -124,7 +124,8 @@ var localUSDAReferenceFoods = []localUSDAFood{
 
 	// Beverages & pantry
 	{171890, "Beverages, coffee, brewed, prepared with tap water", MacroPer100g{1, 0.1, 0.0, 0.0}, []string{"coffee", "espresso", "black coffee"}},
-	{173647, "Beverages, water, tap, drinking", MacroPer100g{0, 0.0, 0.0, 0.0}, []string{"water"}},
+	{171892, "Beverages, coffee, instant, regular, powder", MacroPer100g{353, 12.2, 75.4, 0.5}, []string{"coffee instant powder", "instant coffee powder", "instant coffee", "soluble coffee"}},
+	{173647, "Beverages, water, tap, drinking", MacroPer100g{0, 0.0, 0.0, 0.0}, []string{"water", "tap water", "drinking water", "mineral water"}},
 	{171917, "Beverages, tea, green, brewed", MacroPer100g{1, 0.2, 0.0, 0.0}, []string{"green tea", "tea"}},
 	{172420, "Soy sauce made from soy and wheat (shoyu)", MacroPer100g{53, 8.1, 4.9, 0.6}, []string{"soy sauce"}},
 	{171186, "Catsup (ketchup)", MacroPer100g{101, 1.0, 27.4, 0.1}, []string{"ketchup"}},

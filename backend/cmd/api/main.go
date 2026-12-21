@@ -116,6 +116,7 @@ func main() {
 	defer schedCancel()
 	workouts.StartSyncScheduler(schedCtx, workoutsService)
 	reminders.StartScheduler(schedCtx, remindersSvc)
+	nutritionService.StartAnalysisWorker(schedCtx)
 
 	router := gin.Default()
 	router.MaxMultipartMemory = 20 << 20 // 20 MiB
@@ -190,7 +191,9 @@ func main() {
 
 			protected.GET("/meals", nutritionHandler.ListMeals)
 			protected.GET("/meals/recent", nutritionHandler.ListRecentMeals)
+			protected.POST("/meals/quick-log", nutritionHandler.QuickLogMeal)
 			protected.POST("/meals/analyze", nutritionHandler.AnalyzeMeal)
+			protected.POST("/meals/:id/analyze", nutritionHandler.TriggerMealAnalysis)
 			protected.POST("/nutrition/import-plan/parse", nutritionHandler.ParseNutritionPlan)
 			protected.POST("/nutrition/import-plan/apply", nutritionHandler.ApplyNutritionPlan)
 			protected.POST("/meals", nutritionHandler.CreateMeal)

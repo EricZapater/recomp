@@ -87,6 +87,19 @@ export function createMeal(payload: CreateMealPayload): Promise<Meal> {
   });
 }
 
+export function quickLogMeal(formData: FormData): Promise<Meal> {
+  return apiFetch('/api/meals/quick-log', {
+    method: 'POST',
+    body: formData,
+  });
+}
+
+export function triggerMealAnalysis(id: number): Promise<Meal> {
+  return apiFetch(`/api/meals/${id}/analyze`, {
+    method: 'POST',
+  });
+}
+
 export function analyzeMeal(formData: FormData): Promise<AnalyzeMealResponse> {
   return apiFetch('/api/meals/analyze', {
     method: 'POST',

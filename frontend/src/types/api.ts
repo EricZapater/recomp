@@ -173,6 +173,8 @@ export interface CarbPayload {
   sort_order?: number;
 }
 
+export type MealAnalysisStatus = 'pending' | 'processing' | 'completed' | 'failed';
+
 export interface Meal {
   id: number;
   user_id: string;
@@ -187,6 +189,10 @@ export interface Meal {
   carbs_g: number;
   fat_g: number;
   is_verified: boolean;
+  analysis_status?: MealAnalysisStatus;
+  analysis_error?: string | null;
+  analysis_attempts?: number;
+  analysis_log_id?: number | null;
   created_at: string;
   updated_at: string;
 }

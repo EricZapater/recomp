@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -86,6 +87,12 @@ type Service struct {
 	usdaClient    *USDAClient
 	consensusLogs ai.ConsensusLogRecorder
 	assetsDir     string
+
+	analyzeQueue chan int64
+	workerMu     sync.Mutex
+	inFlight     map[int64]bool
+	workerSem    chan struct{}
+	workerCtx    context.Context
 }
 
 // NewService creates a nutrition Service.
@@ -401,31 +408,35 @@ func (s *Service) CreateMeal(ctx context.Context, userID string, in CreateMealIn
 	return created, nil
 }
 
-// AnalyzeMeal processes an optional food photo and/or text description via configured AI providers.
-func (s *Service) AnalyzeMeal(ctx context.Context, userID, description, mealType string, imageReader io.Reader) (*AnalyzeMealResponse, error) {
-	if s.aiRouter == nil {
-		return nil, gemini.ErrNotConfigured
-	}
-	startedAt := time.Now()
-	aiMode := ai.NormalizeMode(s.repo.GetUserAIMode(ctx, userID))
-	if _, err := s.aiRouter.ResolveProviders(aiMode); err != nil {
-		return nil, err
-	}
+// QuickLogMeal saves a meal immediately (with optional photo) in 'pending' analysis status
+// so AI consensus and USDA validation can execute asynchronously in the background.
+func (s *Service) QuickLogMeal(ctx context.Context, userID, description, mealType, eatenAtStr string, imageReader io.Reader) (*Meal, error) {
 	cleanDesc := strings.TrimSpace(description)
 	if imageReader == nil && cleanDesc == "" {
 		return nil, fmt.Errorf("cal aportar una imatge o una descripció de l'àpat")
 	}
 
-	var parts []gemini.Part
-	if cleanDesc != "" {
-		parts = append(parts, gemini.NewTextPart("Descripció de l'usuari: "+cleanDesc))
-	} else {
-		parts = append(parts, gemini.NewTextPart("Analitza la imatge adjunta d'aquest àpat."))
+	tz := s.repo.GetUserTimezone(ctx, userID)
+	loc := LoadUserLocation(tz)
+
+	eatenAt := time.Now().In(loc)
+	if strings.TrimSpace(eatenAtStr) != "" {
+		parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(eatenAtStr))
+		if err != nil {
+			return nil, fmt.Errorf("format d'eaten_at invàlid (esperat RFC3339)")
+		}
+		eatenAt = parsed
+	}
+
+	mt := strings.TrimSpace(mealType)
+	if mt == "" {
+		mt = SuggestMealType(eatenAt.In(loc))
+	}
+	if !IsValidMealType(mt) {
+		return nil, fmt.Errorf("tipus d'àpat no vàlid")
 	}
 
 	var photoKeyPtr *string
-	var photoURLPtr *string
-
 	if imageReader != nil {
 		jpegBytes, err := storage.ProcessToJPEG1024(imageReader)
 		if err != nil {
@@ -437,31 +448,114 @@ func (s *Service) AnalyzeMeal(ctx context.Context, userID, description, mealType
 				return nil, err
 			}
 			photoKeyPtr = &key
-			if u, err := s.storage.PresignGet(ctx, key, 30*time.Minute); err == nil {
-				photoURLPtr = &u
-			}
 		}
+	}
+
+	if cleanDesc == "" {
+		cleanDesc = PendingPhotoPlaceholder
+	}
+	descPtr := &cleanDesc
+
+	created, err := s.repo.CreateMeal(ctx, Meal{
+		UserID:          userID,
+		EatenAt:         eatenAt,
+		MealType:        mt,
+		UserDescription: descPtr,
+		PhotoKey:        photoKeyPtr,
+		Kcal:            0,
+		ProteinG:        0,
+		CarbsG:          0,
+		FatG:            0,
+		IsVerified:      false,
+		AnalysisStatus:  MealAnalysisPending,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if created.PhotoKey != nil && *created.PhotoKey != "" && s.storage != nil {
+		if u, err := s.storage.PresignGet(ctx, *created.PhotoKey, 30*time.Minute); err == nil {
+			created.PhotoURL = &u
+		}
+	}
+	return created, nil
+}
+
+// TriggerMealAnalysis marks an existing meal pending for retry and queues it for background analysis.
+func (s *Service) TriggerMealAnalysis(ctx context.Context, userID string, mealID int64) (*Meal, error) {
+	meal, err := s.repo.GetMeal(ctx, userID, mealID)
+	if err != nil {
+		return nil, err
+	}
+	hasPhoto := meal.PhotoKey != nil && strings.TrimSpace(*meal.PhotoKey) != ""
+	hasDesc := meal.UserDescription != nil && strings.TrimSpace(*meal.UserDescription) != ""
+	if !hasPhoto && !hasDesc {
+		return nil, fmt.Errorf("aquest àpat no té foto ni descripció per analitzar")
+	}
+
+	updated, err := s.repo.MarkMealPendingForRetry(ctx, userID, mealID)
+	if err != nil {
+		return nil, err
+	}
+	s.enqueueMealAnalysis(updated.ID)
+
+	if updated.PhotoKey != nil && *updated.PhotoKey != "" && s.storage != nil {
+		if u, err := s.storage.PresignGet(ctx, *updated.PhotoKey, 30*time.Minute); err == nil {
+			updated.PhotoURL = &u
+		}
+	}
+	return updated, nil
+}
+
+// runMealAnalysisPipeline executes multi-AI composition consensus, USDA validation, and persistent consensus logging.
+// It returns the response, the recorded consensus log ID (even on failure when recorded), and any error.
+func (s *Service) runMealAnalysisPipeline(
+	ctx context.Context,
+	userID, description, mealType string,
+	jpegBytes []byte,
+	photoKeyPtr *string,
+	photoURLPtr *string,
+) (*AnalyzeMealResponse, *int64, error) {
+	if s.aiRouter == nil {
+		return nil, nil, gemini.ErrNotConfigured
+	}
+	startedAt := time.Now()
+	aiMode := ai.NormalizeMode(s.repo.GetUserAIMode(ctx, userID))
+	if _, err := s.aiRouter.ResolveProviders(aiMode); err != nil {
+		return nil, nil, err
+	}
+	cleanDesc := strings.TrimSpace(description)
+	if len(jpegBytes) == 0 && cleanDesc == "" {
+		return nil, nil, fmt.Errorf("cal aportar una imatge o una descripció de l'àpat")
+	}
+
+	var parts []gemini.Part
+	if cleanDesc != "" {
+		parts = append(parts, gemini.NewTextPart("Descripció de l'usuari: "+cleanDesc))
+	} else {
+		parts = append(parts, gemini.NewTextPart("Analitza la imatge adjunta d'aquest àpat."))
+	}
+	if len(jpegBytes) > 0 {
 		parts = append(parts, gemini.NewImagePart("image/jpeg", jpegBytes))
 	}
 
 	compositionPromptBytes, err := os.ReadFile(filepath.Join(s.assetsDir, "prompts", "meal_composition.txt"))
 	if err != nil {
-		return nil, fmt.Errorf("error carregant prompt meal_composition.txt: %w", err)
+		return nil, nil, fmt.Errorf("error carregant prompt meal_composition.txt: %w", err)
 	}
 	consensusPromptBytes, err := os.ReadFile(filepath.Join(s.assetsDir, "prompts", "meal_consensus.txt"))
 	if err != nil {
-		return nil, fmt.Errorf("error carregant prompt meal_consensus.txt: %w", err)
+		return nil, nil, fmt.Errorf("error carregant prompt meal_consensus.txt: %w", err)
 	}
 	schemaBytes, err := os.ReadFile(filepath.Join(s.assetsDir, "schemas", "meal_composition_schema.json"))
 	if err != nil {
-		return nil, fmt.Errorf("error carregant esquema meal_composition_schema.json: %w", err)
+		return nil, nil, fmt.Errorf("error carregant esquema meal_composition_schema.json: %w", err)
 	}
 
 	var inputSummary string
 	switch {
-	case photoKeyPtr != nil && cleanDesc != "":
+	case len(jpegBytes) > 0 && cleanDesc != "":
 		inputSummary = truncateSummary(fmt.Sprintf("Foto + \"%s\"", cleanDesc), 160)
-	case photoKeyPtr != nil || imageReader != nil:
+	case len(jpegBytes) > 0:
 		inputSummary = "Foto de l'àpat"
 	default:
 		inputSummary = truncateSummary(fmt.Sprintf("\"%s\"", cleanDesc), 160)
@@ -478,8 +572,11 @@ func (s *Service) AnalyzeMeal(ctx context.Context, userID, description, mealType
 	if err != nil {
 		log.Printf("meal consensus failed user_id=%s ai_mode=%s iterations=%d duration_ms=%d err=%v",
 			userID, aiMode, consensusSummary.Iterations, time.Since(startedAt).Milliseconds(), err)
+		var failedLogID *int64
 		if s.consensusLogs != nil {
-			if _, logErr := s.consensusLogs.Record(ctx, ai.ConsensusLogEntry{
+			logCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if logID, logErr := s.consensusLogs.Record(logCtx, ai.ConsensusLogEntry{
 				UserID:        userID,
 				TaskType:      ai.ConsensusTaskMeal,
 				AIMode:        aiMode,
@@ -494,9 +591,11 @@ func (s *Service) AnalyzeMeal(ctx context.Context, userID, description, mealType
 				DurationMS:    int(time.Since(startedAt).Milliseconds()),
 			}); logErr != nil {
 				log.Printf("error registrant log de consens fallit d'àpat: %v", logErr)
+			} else if logID > 0 {
+				failedLogID = &logID
 			}
 		}
-		return nil, err
+		return nil, failedLogID, err
 	}
 
 	usdaClient := s.usdaClient
@@ -524,7 +623,7 @@ func (s *Service) AnalyzeMeal(ctx context.Context, userID, description, mealType
 	}
 	rawJSONBytes, err := json.Marshal(trace)
 	if err != nil {
-		return nil, fmt.Errorf("error serialitzant traça d'anàlisi nutricional: %w", err)
+		return nil, nil, fmt.Errorf("error serialitzant traça d'anàlisi nutricional: %w", err)
 	}
 
 	providerLabel := "consensus"
@@ -549,7 +648,9 @@ func (s *Service) AnalyzeMeal(ctx context.Context, userID, description, mealType
 			totals.Kcal, totals.ProteinG, totals.CarbsG, totals.FatG,
 			usdaSummary.ValidatedItems, usdaSummary.TotalItems,
 		)
-		logID, logErr := s.consensusLogs.Record(ctx, ai.ConsensusLogEntry{
+		logCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		logID, logErr := s.consensusLogs.Record(logCtx, ai.ConsensusLogEntry{
 			UserID:        userID,
 			TaskType:      ai.ConsensusTaskMeal,
 			AIMode:        aiMode,
@@ -585,7 +686,43 @@ func (s *Service) AnalyzeMeal(ctx context.Context, userID, description, mealType
 		Consensus:         &consensusSummary,
 		USDAValidation:    &usdaSummary,
 		ConsensusLogID:    consensusLogID,
-	}, nil
+	}, consensusLogID, nil
+}
+
+// AnalyzeMeal processes an optional food photo and/or text description synchronously via configured AI providers.
+func (s *Service) AnalyzeMeal(ctx context.Context, userID, description, mealType string, imageReader io.Reader) (*AnalyzeMealResponse, error) {
+	if s.aiRouter == nil {
+		return nil, gemini.ErrNotConfigured
+	}
+	cleanDesc := strings.TrimSpace(description)
+	if imageReader == nil && cleanDesc == "" {
+		return nil, fmt.Errorf("cal aportar una imatge o una descripció de l'àpat")
+	}
+
+	var jpegBytes []byte
+	var photoKeyPtr *string
+	var photoURLPtr *string
+
+	if imageReader != nil {
+		var err error
+		jpegBytes, err = storage.ProcessToJPEG1024(imageReader)
+		if err != nil {
+			return nil, err
+		}
+		if s.storage != nil {
+			key := fmt.Sprintf("users/%s/meals/%s.jpg", userID, uuid.New().String())
+			if err := s.storage.PutBytes(ctx, key, jpegBytes, "image/jpeg"); err != nil {
+				return nil, err
+			}
+			photoKeyPtr = &key
+			if u, err := s.storage.PresignGet(ctx, key, 30*time.Minute); err == nil {
+				photoURLPtr = &u
+			}
+		}
+	}
+
+	res, _, err := s.runMealAnalysisPipeline(ctx, userID, cleanDesc, mealType, jpegBytes, photoKeyPtr, photoURLPtr)
+	return res, err
 }
 
 func (s *Service) UpdateMeal(ctx context.Context, userID string, id int64, in UpdateMealInput) (*Meal, error) {
@@ -635,6 +772,8 @@ func (s *Service) UpdateMeal(ctx context.Context, userID string, id int64, in Up
 	if err := validateMacros(existing.Kcal, existing.ProteinG, existing.CarbsG, existing.FatG); err != nil {
 		return nil, err
 	}
+	existing.AnalysisStatus = MealAnalysisCompleted
+	existing.AnalysisError = nil
 
 	updated, err := s.repo.UpdateMeal(ctx, *existing)
 	if err != nil {

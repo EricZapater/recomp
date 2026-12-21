@@ -11,6 +11,7 @@ import {
   listMealsByDate,
   listMealTemplates,
   listRecentMeals,
+  triggerMealAnalysis,
   updateCarbEquivalent,
   updateMeal,
   updateMealTemplate,
@@ -92,11 +93,67 @@ export function MealsPage() {
     };
   }, [selectedDate, loadDayData, loadReferences]);
 
+  useEffect(() => {
+    const hasActivePending = meals.some(
+      (m) => m.analysis_status === 'pending' || m.analysis_status === 'processing',
+    );
+    const hasFailedToday =
+      selectedDate === getTodayLocalISO() &&
+      meals.some((m) => m.analysis_status === 'failed');
+
+    if (!hasActivePending && !hasFailedToday) {
+      return;
+    }
+
+    const intervalMs = hasActivePending ? 4000 : 15000;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      listMealsByDate(selectedDate)
+        .then((dailyRes) => {
+          setMeals(dailyRes.meals);
+          setTotals(dailyRes.totals);
+        })
+        .catch(() => {
+          // ignore transient polling errors
+        });
+    }, intervalMs);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [meals, selectedDate]);
+
   const handleCreateMeal = async (payload: CreateMealPayload) => {
     setFeedback(null);
     await createMeal(payload);
     await loadDayData(selectedDate);
     setFeedback({ type: 'ok', text: 'Àpat registrat correctament.' });
+  };
+
+  const handleAsyncMealLogged = async () => {
+    setFeedback(null);
+    await loadDayData(selectedDate);
+    setFeedback({
+      type: 'ok',
+      text: "Àpat registrat! S'està analitzant amb IA i USDA en segon pla...",
+    });
+  };
+
+  const handleRetryMealAnalysis = async (id: number) => {
+    setFeedback(null);
+    try {
+      await triggerMealAnalysis(id);
+      await loadDayData(selectedDate);
+      setFeedback({
+        type: 'ok',
+        text: 'Reintentant anàlisi IA i USDA en segon pla...',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : "No s'ha pogut reintentar l'anàlisi",
+      });
+    }
   };
 
   const handleUpdateMeal = async (id: number, payload: UpdateMealPayload) => {
@@ -261,6 +318,8 @@ export function MealsPage() {
           meals={meals}
           recentMeals={recentMeals}
           onCreateMeal={handleCreateMeal}
+          onAsyncMealLogged={handleAsyncMealLogged}
+          onRetryMealAnalysis={handleRetryMealAnalysis}
           onUpdateMeal={handleUpdateMeal}
           onDeleteMeal={handleDeleteMeal}
           onSwitchToTemplates={() => setTab('templates')}

@@ -36,24 +36,36 @@ type CarbEquivalent struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+const (
+	MealAnalysisPending     = "pending"
+	MealAnalysisProcessing  = "processing"
+	MealAnalysisCompleted   = "completed"
+	MealAnalysisFailed      = "failed"
+	PendingPhotoPlaceholder = "Foto pendent d'anàlisi"
+)
+
 // Meal mirrors a logged meal record with optional presigned photo URL.
 type Meal struct {
-	ID              int64     `json:"id"`
-	UserID          string    `json:"user_id"`
-	EatenAt         time.Time `json:"eaten_at"`
-	MealType        string    `json:"meal_type"`
-	TemplateID      *int64    `json:"template_id"`
-	UserDescription *string   `json:"user_description"`
-	PhotoKey        *string         `json:"photo_key,omitempty"`
-	PhotoURL        *string         `json:"photo_url,omitempty"`
-	Kcal            int             `json:"kcal"`
-	ProteinG        float64         `json:"protein_g"`
-	CarbsG          float64         `json:"carbs_g"`
-	FatG            float64         `json:"fat_g"`
-	AIRawJSON       json.RawMessage `json:"ai_raw_json,omitempty"`
-	IsVerified      bool            `json:"is_verified"`
-	CreatedAt       time.Time       `json:"created_at"`
-	UpdatedAt       time.Time       `json:"updated_at"`
+	ID               int64           `json:"id"`
+	UserID           string          `json:"user_id"`
+	EatenAt          time.Time       `json:"eaten_at"`
+	MealType         string          `json:"meal_type"`
+	TemplateID       *int64          `json:"template_id"`
+	UserDescription  *string         `json:"user_description"`
+	PhotoKey         *string         `json:"photo_key,omitempty"`
+	PhotoURL         *string         `json:"photo_url,omitempty"`
+	Kcal             int             `json:"kcal"`
+	ProteinG         float64         `json:"protein_g"`
+	CarbsG           float64         `json:"carbs_g"`
+	FatG             float64         `json:"fat_g"`
+	AIRawJSON        json.RawMessage `json:"ai_raw_json,omitempty"`
+	IsVerified       bool            `json:"is_verified"`
+	AnalysisStatus   string          `json:"analysis_status"`
+	AnalysisError    *string         `json:"analysis_error,omitempty"`
+	AnalysisAttempts int             `json:"analysis_attempts"`
+	AnalysisLogID    *int64          `json:"analysis_log_id,omitempty"`
+	CreatedAt        time.Time       `json:"created_at"`
+	UpdatedAt        time.Time       `json:"updated_at"`
 }
 
 // MealAnalysisItem describes one food item in the final analyzed meal.
