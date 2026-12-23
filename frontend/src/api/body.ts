@@ -3,6 +3,8 @@ import type {
   BodyAnalyzeResponse,
   BodyMetric,
   BodyMetricsResponse,
+  BodyTapeMeasurements,
+  HevyBodyImportResult,
 } from '../types/api';
 
 export function fetchBodyMetrics(limit = 90): Promise<BodyMetricsResponse> {
@@ -16,12 +18,27 @@ export function upsertBodyMetric(
     waist_cm?: number | null;
     body_fat_est_pct?: number | null;
     body_fat_range?: string | null;
+    measurements?: BodyTapeMeasurements;
+    replace_measurements?: boolean;
     notes?: string | null;
+    sync_to_hevy?: boolean;
   },
 ): Promise<BodyMetric> {
   return apiFetch(`/api/body-metrics/${encodeURIComponent(dateStr)}`, {
     method: 'PUT',
     body: JSON.stringify(payload),
+  });
+}
+
+export function syncBodyMetricToHevy(dateStr: string): Promise<BodyMetric> {
+  return apiFetch(`/api/body-metrics/${encodeURIComponent(dateStr)}/sync-hevy`, {
+    method: 'POST',
+  });
+}
+
+export function importBodyMetricsFromHevy(): Promise<HevyBodyImportResult> {
+  return apiFetch('/api/body-metrics/import-hevy', {
+    method: 'POST',
   });
 }
 

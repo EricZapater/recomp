@@ -111,6 +111,7 @@ export function WorkoutPlanTab({
     sunday: '',
   });
   const [replaceLegacyOnFixed, setReplaceLegacyOnFixed] = useState(true);
+  const [deleteLegacyOnTrainer, setDeleteLegacyOnTrainer] = useState(true);
 
   // Manual day editor modal
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -255,6 +256,23 @@ export function WorkoutPlanTab({
         setDiscovery(res);
         setSelectedMode('manual');
         setStatusMsg({ type: 'ok', text: 'Mode canviat a pla manual.' });
+        return;
+      }
+
+      if (mode === 'hevy_trainer') {
+        const res = await saveWorkoutPlanConfig({
+          mode: 'hevy_trainer',
+          hevy_source_label: 'Hevy Trainer',
+          auto_sync_exercises: false,
+          replace_legacy_plan: replaceLegacy,
+        });
+        setDiscovery(res);
+        setSelectedMode('hevy_trainer');
+        await onRefreshPlan();
+        setStatusMsg({
+          type: 'ok',
+          text: "Mode «Hevy Trainer (sense pla fix)» activat. L'app no et proposarà plantilles estàtiques.",
+        });
         return;
       }
 
@@ -490,10 +508,12 @@ export function WorkoutPlanTab({
       ? `Sincronitzant amb: ${persistedLabel} · Rotació`
       : persistedMode === 'hevy_fixed'
         ? `Sincronitzant amb: ${persistedLabel} · Dies fixos`
-        : 'Pla manual (sense auto-sync Hevy)';
+        : persistedMode === 'hevy_trainer'
+          ? 'Sincronitzant amb: Hevy Trainer (sense pla fix)'
+          : 'Pla manual (sense auto-sync Hevy)';
 
   const showLegacyMigration =
-    Boolean(hevyConfigured && discovery?.has_legacy_plan && persistedMode === 'manual' && !bannerDismissed && activeSource);
+    Boolean(hevyConfigured && discovery?.has_legacy_plan && persistedMode === 'manual' && !bannerDismissed);
 
   const orderedRotationRoutines = (() => {
     const base = discovery?.config.cached_routines ?? [];
@@ -547,31 +567,46 @@ export function WorkoutPlanTab({
       )}
 
       {/* Legacy migration banner */}
-      {showLegacyMigration && activeSource && (
+      {showLegacyMigration && (
         <section className="flex flex-col gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-0.5">
             <p className="text-sm font-semibold text-amber-100">
               Tens plantilles antigues del pla base
             </p>
             <p className="text-xs text-amber-200/80">
-              Hem detectat «{activeSource.name}» a Hevy. Vols substituir les plantilles antigues per aquesta rotació?
+              Si segueixes directament Hevy Trainer, activa el mode sense pla fix per evitar contradiccions.
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex flex-wrap shrink-0 items-center gap-2">
             <button
               type="button"
               disabled={savingConfig}
               onClick={() =>
                 void handleSaveConfig({
-                  overrideMode: 'hevy_rotation',
-                  overrideSource: activeSource,
+                  overrideMode: 'hevy_trainer',
                   replaceLegacy: true,
                 })
               }
               className="min-h-[38px] rounded-xl bg-emerald-500 px-3.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
             >
-              Substituir per Hevy
+              Usar Hevy Trainer
             </button>
+            {activeSource && (
+              <button
+                type="button"
+                disabled={savingConfig}
+                onClick={() =>
+                  void handleSaveConfig({
+                    overrideMode: 'hevy_rotation',
+                    overrideSource: activeSource,
+                    replaceLegacy: true,
+                  })
+                }
+                className="min-h-[38px] rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 text-xs font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+              >
+                Rotació ({activeSource.name})
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setBannerDismissed(true)}
@@ -609,7 +644,7 @@ export function WorkoutPlanTab({
         </div>
 
         {/* Auto-detected Hevy sources */}
-        {hevyConfigured && (
+        {hevyConfigured && selectedMode !== 'hevy_trainer' && (
           <div className="space-y-2.5 border-t border-slate-800 pt-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -689,13 +724,19 @@ export function WorkoutPlanTab({
           <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Mode de planificació
           </span>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {(
               [
                 {
+                  key: 'hevy_trainer',
+                  title: 'Hevy Trainer (lliure)',
+                  sub: 'Sense pla fix · No contradiu el Trainer',
+                  disabled: !hevyConfigured,
+                },
+                {
                   key: 'hevy_rotation',
                   title: 'Hevy · Rotació flexible',
-                  sub: 'Recomanat · Següent sessió automàtica',
+                  sub: 'Següent sessió automàtica de carpeta',
                   disabled: !hevyConfigured,
                 },
                 {
@@ -730,6 +771,77 @@ export function WorkoutPlanTab({
           </div>
         </div>
       </section>
+
+      {/* Mode: Hevy Trainer (no fixed plan) */}
+      {selectedMode === 'hevy_trainer' && (
+        <section className="space-y-4 rounded-2xl border border-emerald-500/30 bg-slate-900/60 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-semibold text-white">Hevy Trainer (sense pla fix)</h3>
+                {persistedMode === 'hevy_trainer' && (
+                  <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                    Actiu
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-400">
+                L&apos;app no et proposarà cap rutina estàtica al Dashboard, al Coach IA ni als recordatoris. Només farà seguiment del teu objectiu setmanal (força + cardio) i dels entrenaments que sincronitzis d&apos;Hevy.
+              </p>
+            </div>
+          </div>
+
+          {discovery?.last_completed_title && (
+            <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs">
+              <p className="text-[11px] uppercase tracking-wider text-slate-400">Última sessió sincronitzada d&apos;Hevy</p>
+              <p className="mt-1 text-sm font-semibold text-white">{discovery.last_completed_title}</p>
+              {discovery.last_completed_at && (
+                <p className="mt-0.5 text-[11px] text-slate-400">
+                  {new Date(discovery.last_completed_at).toLocaleString('ca-ES', {
+                    day: '2-digit',
+                    month: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </p>
+              )}
+            </div>
+          )}
+
+          {discovery?.has_legacy_plan && (
+            <label className="inline-flex items-center gap-2 text-xs text-slate-300">
+              <input
+                type="checkbox"
+                checked={deleteLegacyOnTrainer}
+                onChange={(e) => setDeleteLegacyOnTrainer(e.target.checked)}
+                className="h-4 w-4 accent-emerald-500"
+              />
+              <span>Eliminar plantilles antigues del pla base</span>
+            </label>
+          )}
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              disabled={savingConfig || (persistedMode === 'hevy_trainer' && !discovery?.has_legacy_plan)}
+              onClick={() =>
+                void handleSaveConfig({
+                  overrideMode: 'hevy_trainer',
+                  replaceLegacy: Boolean(discovery?.has_legacy_plan && deleteLegacyOnTrainer),
+                })
+              }
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-500 px-4 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+            >
+              {savingConfig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+              <span>
+                {persistedMode === 'hevy_trainer' && !discovery?.has_legacy_plan
+                  ? 'Mode Hevy Trainer actiu'
+                  : 'Activar mode Hevy Trainer'}
+              </span>
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Mode: Hevy Rotation */}
       {selectedMode === 'hevy_rotation' && (

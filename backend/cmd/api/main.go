@@ -93,6 +93,7 @@ func main() {
 	workoutsHandler := workouts.NewHandler(workoutsService)
 	workoutsHandler.SetAppBaseURL(cfg.AppBaseURL)
 	dashboardService.ConfigureWorkoutPlanner(workoutsService)
+	bodyService.ConfigureHevySync(&hevyBodySyncAdapter{workouts: workoutsService})
 
 	chatRepo := chat.NewRepository(conn)
 	chatToolExec := chat.NewToolExecutor(conn, settingsRepo, dashboardService, nutritionService, workoutsService, bodyRepo)
@@ -208,6 +209,8 @@ func main() {
 			protected.DELETE("/body-metrics/:date", bodyHandler.DeleteMetric)
 			protected.DELETE("/body-metrics/:date/photo/:side", bodyHandler.DeletePhoto)
 			protected.POST("/body-metrics/analyze", bodyHandler.AnalyzeProgress)
+			protected.POST("/body-metrics/import-hevy", bodyHandler.ImportFromHevy)
+			protected.POST("/body-metrics/:date/sync-hevy", bodyHandler.SyncDateToHevy)
 
 			protected.POST("/sync/all", workoutsHandler.SyncAll)
 			protected.POST("/sync/hevy", workoutsHandler.SyncHevy)

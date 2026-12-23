@@ -1,19 +1,53 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Camera, Scale, Sparkles, Trash2 } from 'lucide-react';
+import { Camera, CheckCircle2, CloudUpload, Ruler, Scale, Sparkles, Trash2 } from 'lucide-react';
 import {
   analyzeBodyProgress,
   deleteBodyMetric,
   fetchBodyMetrics,
+  importBodyMetricsFromHevy,
+  syncBodyMetricToHevy,
   upsertBodyMetric,
 } from '../api/body';
+import { BodyMeasurementsMap } from '../components/progress/BodyMeasurementsMap';
 import { TrendCharts } from '../components/progress/TrendCharts';
 import { VisualComparator } from '../components/progress/VisualComparator';
 import { PhotoInput } from '../components/PhotoInput';
-import type { BodyAnalyzeResponse, BodyMetricsResponse, BodyProviderAnalysis } from '../types/api';
+import type {
+  BodyAnalyzeResponse,
+  BodyMetric,
+  BodyMetricsResponse,
+  BodyProviderAnalysis,
+  BodyTapeMeasurements,
+} from '../types/api';
 import { getTodayLocalISO } from '../utils/dates';
 
-type TabKey = 'charts' | 'compare' | 'history';
+type TabKey = 'charts' | 'body' | 'compare' | 'history';
+
+function formatMeasurementChips(m: BodyMetric): string[] {
+  const t = m.measurements;
+  if (!t) return [];
+  const chips: string[] = [];
+  if (t.lean_mass_kg != null) chips.push(`Massa magra ${t.lean_mass_kg} kg`);
+  if (t.neck_cm != null) chips.push(`Coll ${t.neck_cm} cm`);
+  if (t.shoulder_cm != null) chips.push(`Espatlles ${t.shoulder_cm} cm`);
+  if (t.chest_cm != null) chips.push(`Pit ${t.chest_cm} cm`);
+  if (t.right_bicep_cm != null || t.left_bicep_cm != null) {
+    chips.push(`Bíceps ${t.right_bicep_cm ?? '—'}/${t.left_bicep_cm ?? '—'} cm`);
+  }
+  if (t.right_forearm_cm != null || t.left_forearm_cm != null) {
+    chips.push(`Avant. ${t.right_forearm_cm ?? '—'}/${t.left_forearm_cm ?? '—'} cm`);
+  }
+  if (t.abdomen_cm != null) chips.push(`Abdomen ${t.abdomen_cm} cm`);
+  if (t.hips_cm != null) chips.push(`Malucs ${t.hips_cm} cm`);
+  if (t.right_thigh_cm != null || t.left_thigh_cm != null) {
+    chips.push(`Cuixa ${t.right_thigh_cm ?? '—'}/${t.left_thigh_cm ?? '—'} cm`);
+  }
+  if (t.right_calf_cm != null || t.left_calf_cm != null) {
+    chips.push(`Bessó ${t.right_calf_cm ?? '—'}/${t.left_calf_cm ?? '—'} cm`);
+  }
+  return chips;
+}
 
 const MODE_LABELS: Record<BodyAnalyzeResponse['mode'], string> = {
   day0: 'Mode Dia 0 (Baseline)',
@@ -44,6 +78,7 @@ export function ProgressPage() {
   const [latestAnalysis, setLatestAnalysis] = useState<BodyAnalyzeResponse | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<string>('gemini');
   const [savingChoice, setSavingChoice] = useState(false);
+  const [syncingHevyDate, setSyncingHevyDate] = useState<string | null>(null);
   const [expandedReportDate, setExpandedReportDate] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -150,6 +185,76 @@ export function ProgressPage() {
       await load();
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error eliminant registre' });
+    }
+  };
+
+  const handleSaveMeasurements = async (payload: {
+    date: string;
+    weight_kg: number | null;
+    body_fat_est_pct: number | null;
+    waist_cm: number | null;
+    measurements: BodyTapeMeasurements;
+    sync_to_hevy: boolean;
+  }) => {
+    setFeedback(null);
+    try {
+      const saved = await upsertBodyMetric(payload.date, {
+        weight_kg: payload.weight_kg,
+        body_fat_est_pct: payload.body_fat_est_pct,
+        waist_cm: payload.waist_cm,
+        measurements: payload.measurements,
+        sync_to_hevy: payload.sync_to_hevy,
+      });
+      await load();
+      if (saved.hevy_sync_error) {
+        setFeedback({
+          type: 'err',
+          text: `Mesures desades localment per ${payload.date}, però Hevy ha retornat un error: ${saved.hevy_sync_error}`,
+        });
+      } else if (payload.sync_to_hevy && saved.hevy_synced_at) {
+        setFeedback({
+          type: 'ok',
+          text: `Mesures desades per ${payload.date} i sincronitzades amb Hevy.`,
+        });
+      } else {
+        setFeedback({
+          type: 'ok',
+          text: `Mesures corporals desades per ${payload.date}.`,
+        });
+      }
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error desant mesures' });
+    }
+  };
+
+  const handleImportFromHevy = async () => {
+    setFeedback(null);
+    try {
+      const res = await importBodyMetricsFromHevy();
+      await load();
+      setFeedback({
+        type: 'ok',
+        text:
+          res.imported > 0
+            ? `S'han importat ${res.imported} registres de mesures des d'Hevy.`
+            : "Hevy no té mesures noves per importar.",
+      });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : "Error important mesures d'Hevy" });
+    }
+  };
+
+  const handlePushDateToHevy = async (dateStr: string) => {
+    setSyncingHevyDate(dateStr);
+    setFeedback(null);
+    try {
+      await syncBodyMetricToHevy(dateStr);
+      await load();
+      setFeedback({ type: 'ok', text: `Mesures de ${dateStr} pujades a Hevy.` });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error pujant mesures a Hevy' });
+    } finally {
+      setSyncingHevyDate(null);
     }
   };
 
@@ -479,10 +584,11 @@ export function ProgressPage() {
       )}
 
       {/* Sub-tabs */}
-      <div role="tablist" className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/50 p-1">
+      <div role="tablist" className="grid grid-cols-4 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/50 p-1">
         {(
           [
             { key: 'charts', label: 'Gràfics' },
+            { key: 'body', label: 'Mesures' },
             { key: 'compare', label: 'Comparador' },
             { key: 'history', label: `Registres (${data?.metrics.length ?? 0})` },
           ] as const
@@ -493,7 +599,7 @@ export function ProgressPage() {
             type="button"
             aria-selected={tab === item.key}
             onClick={() => setTab(item.key)}
-            className={`min-h-[38px] rounded-xl px-2 text-xs font-semibold transition ${
+            className={`min-h-[38px] rounded-xl px-1.5 text-xs font-semibold transition ${
               tab === item.key ? 'bg-slate-800 text-white shadow' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -510,6 +616,15 @@ export function ProgressPage() {
           milestones={data.milestones}
           initialWeightKg={data.initial_weight_kg}
         />
+      ) : tab === 'body' ? (
+        <BodyMeasurementsMap
+          date={recDate}
+          onDateChange={setRecDate}
+          metrics={data.metrics}
+          hevyConfigured={Boolean(data.hevy_configured)}
+          onSave={handleSaveMeasurements}
+          onImportHevy={handleImportFromHevy}
+        />
       ) : tab === 'compare' ? (
         <VisualComparator metrics={data.metrics} />
       ) : (
@@ -519,50 +634,101 @@ export function ProgressPage() {
               Encara no hi ha cap registre corporal.
             </div>
           ) : (
-            data.metrics.map((m) => (
-              <article key={m.id} className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-semibold text-white">{m.recorded_at}</p>
-                    <p className="mt-0.5 text-xs tabular-nums text-slate-300">
-                      {m.weight_kg != null ? `${m.weight_kg} kg` : '—'}
-                      {m.waist_cm != null ? ` · Cintura ${m.waist_cm} cm` : ''}
-                      {m.body_fat_est_pct != null ? ` · Greix ${m.body_fat_est_pct}%` : ''}
-                      {m.body_fat_range ? ` (${m.body_fat_range})` : ''}
-                    </p>
-                    {m.notes && <p className="mt-1 text-xs text-slate-400">{m.notes}</p>}
+            data.metrics.map((m) => {
+              const chips = formatMeasurementChips(m);
+              const hasNumeric =
+                m.weight_kg != null || m.waist_cm != null || m.body_fat_est_pct != null || chips.length > 0;
+              return (
+                <article key={m.id} className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-semibold text-white">{m.recorded_at}</p>
+                        {m.hevy_synced_at && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                            <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" />
+                            Hevy
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs tabular-nums text-slate-300">
+                        {m.weight_kg != null ? `${m.weight_kg} kg` : '—'}
+                        {m.waist_cm != null ? ` · Cintura ${m.waist_cm} cm` : ''}
+                        {m.body_fat_est_pct != null ? ` · Greix ${m.body_fat_est_pct}%` : ''}
+                        {m.body_fat_range ? ` (${m.body_fat_range})` : ''}
+                      </p>
+                      {chips.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {chips.map((c) => (
+                            <span
+                              key={c}
+                              className="rounded-lg border border-slate-800 bg-slate-950/80 px-2 py-0.5 text-[10px] tabular-nums text-slate-300"
+                            >
+                              {c}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {m.notes && <p className="mt-1 text-xs text-slate-400">{m.notes}</p>}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRecDate(m.recorded_at);
+                          setTab('body');
+                        }}
+                        aria-label={`Editar mesures de ${m.recorded_at}`}
+                        title="Editar mesures al mapa corporal"
+                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300"
+                      >
+                        <Ruler className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      {data.hevy_configured && hasNumeric && (
+                        <button
+                          type="button"
+                          disabled={syncingHevyDate === m.recorded_at}
+                          onClick={() => void handlePushDateToHevy(m.recorded_at)}
+                          aria-label={`Pujar mesures de ${m.recorded_at} a Hevy`}
+                          title="Pujar a Hevy"
+                          className="flex h-9 w-9 items-center justify-center rounded-lg border border-sky-500/30 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20 disabled:opacity-50"
+                        >
+                          <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteMetric(m.recorded_at)}
+                        aria-label={`Eliminar registre de ${m.recorded_at}`}
+                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteMetric(m.recorded_at)}
-                    aria-label={`Eliminar registre de ${m.recorded_at}`}
-                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-
-                {m.ai_visual_analysis && (
-                  <div className="mt-2 border-t border-slate-800/80 pt-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedReportDate((cur) => (cur === m.recorded_at ? null : m.recorded_at))
-                      }
-                      className="text-xs font-medium text-emerald-400 hover:text-emerald-300"
-                    >
-                      {expandedReportDate === m.recorded_at ? 'Amagar informe IA' : 'Veure informe IA'}
-                    </button>
-                    {expandedReportDate === m.recorded_at && (
-                      <pre className="mt-2 whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-300">
-                        {m.ai_visual_analysis}
-                      </pre>
-                    )}
-                  </div>
-                )}
-              </article>
-            ))
+                  {m.ai_visual_analysis && (
+                    <div className="mt-2 border-t border-slate-800/80 pt-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedReportDate((cur) => (cur === m.recorded_at ? null : m.recorded_at))
+                        }
+                        className="text-xs font-medium text-emerald-400 hover:text-emerald-300"
+                      >
+                        {expandedReportDate === m.recorded_at ? 'Amagar informe IA' : 'Veure informe IA'}
+                      </button>
+                      {expandedReportDate === m.recorded_at && (
+                        <pre className="mt-2 whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-300">
+                          {m.ai_visual_analysis}
+                        </pre>
+                      )}
+                    </div>
+                  )}
+                </article>
+              );
+            })
           )}
         </div>
       )}

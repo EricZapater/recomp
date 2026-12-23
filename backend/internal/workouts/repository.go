@@ -1090,7 +1090,7 @@ func (r *Repository) GetWorkoutPlanConfig(ctx context.Context, userID string) (W
 		}
 	}
 	switch cfg.Mode {
-	case PlanModeHevyRotation, PlanModeHevyFixed, PlanModeManual:
+	case PlanModeHevyRotation, PlanModeHevyFixed, PlanModeHevyTrainer, PlanModeManual:
 	default:
 		cfg.Mode = PlanModeManual
 	}

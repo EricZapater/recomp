@@ -152,3 +152,28 @@ func (h *Handler) AnalyzeProgress(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, res)
 }
+
+func (h *Handler) SyncDateToHevy(c *gin.Context) {
+	userID := c.GetString("user_id")
+	dateParam := c.Param("date")
+	updated, err := h.service.SyncDateToHevy(c.Request.Context(), userID, dateParam)
+	if errors.Is(err, ErrMetricNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, updated)
+}
+
+func (h *Handler) ImportFromHevy(c *gin.Context) {
+	userID := c.GetString("user_id")
+	res, err := h.service.ImportFromHevy(c.Request.Context(), userID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}

@@ -393,6 +393,13 @@ export interface DashboardData {
     source_label?: string;
     routine_id?: string;
   } | null;
+  workout_plan_mode?: WorkoutPlanMode;
+  last_hevy_workout?: {
+    title: string;
+    started_at: string;
+    duration_minutes?: number | null;
+    total_volume_kg?: number | null;
+  } | null;
   weekly: {
     week_start: string;
     week_end: string;
@@ -475,7 +482,7 @@ export interface WorkoutPlanExercise {
   rest_sec: number;
 }
 
-export type WorkoutPlanMode = 'hevy_rotation' | 'hevy_fixed' | 'manual';
+export type WorkoutPlanMode = 'hevy_rotation' | 'hevy_fixed' | 'hevy_trainer' | 'manual';
 export type HevySourceType = 'folder' | 'my_routines' | 'recent_history';
 
 export interface WorkoutPlanDay {
@@ -567,6 +574,24 @@ export interface UpsertDailyActivityPayload {
   resting_hr?: number | null;
 }
 
+export interface BodyTapeMeasurements {
+  lean_mass_kg?: number | null;
+  neck_cm?: number | null;
+  shoulder_cm?: number | null;
+  chest_cm?: number | null;
+  left_bicep_cm?: number | null;
+  right_bicep_cm?: number | null;
+  left_forearm_cm?: number | null;
+  right_forearm_cm?: number | null;
+  waist_cm?: number | null;
+  abdomen_cm?: number | null;
+  hips_cm?: number | null;
+  left_thigh_cm?: number | null;
+  right_thigh_cm?: number | null;
+  left_calf_cm?: number | null;
+  right_calf_cm?: number | null;
+}
+
 export interface BodyMetric {
   id: number;
   user_id: string;
@@ -575,14 +600,22 @@ export interface BodyMetric {
   waist_cm: number | null;
   body_fat_est_pct: number | null;
   body_fat_range: string | null;
+  measurements?: BodyTapeMeasurements;
   front_photo_key?: string | null;
   side_photo_key?: string | null;
   front_photo_url?: string | null;
   side_photo_url?: string | null;
   ai_visual_analysis: string | null;
   notes: string | null;
+  hevy_synced_at?: string | null;
+  hevy_sync_error?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface HevyBodyImportResult {
+  imported: number;
+  updated_dates: string[];
 }
 
 export interface BodyTrendPoint {
@@ -599,6 +632,7 @@ export interface BodyMetricsResponse {
   milestones: Milestone[];
   initial_weight_kg: number | null;
   initial_body_fat_pct: number | null;
+  hevy_configured?: boolean;
 }
 
 export interface BodyProgressAIResult {

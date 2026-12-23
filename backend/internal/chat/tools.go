@@ -437,6 +437,28 @@ func (e *ToolExecutor) getMealTemplates(ctx context.Context, userID, mealType st
 }
 
 func (e *ToolExecutor) getWorkoutPlan(ctx context.Context, userID, day string) (any, error) {
+	if state, stateErr := e.workoutsSvc.GetWorkoutPlanConfigState(ctx, userID); stateErr == nil && state != nil {
+		if state.Config.Mode == workouts.PlanModeHevyTrainer {
+			return map[string]any{
+				"mode":                 workouts.PlanModeHevyTrainer,
+				"note":                 "L'usuari segueix el programa directament a Hevy Trainer (sense pla fix a Recomp). No proposis plantilles antigues; basa't en els entrenaments sincronitzats d'Hevy i els objectius setmanals.",
+				"last_completed_title": state.LastCompletedTitle,
+				"last_completed_at":    state.LastCompletedAt,
+				"plan":                 []any{},
+			}, nil
+		}
+		if state.Config.Mode == workouts.PlanModeHevyRotation {
+			return map[string]any{
+				"mode":                 workouts.PlanModeHevyRotation,
+				"source_label":         state.Config.HevySourceLabel,
+				"next_routine":         state.ActiveRoutine,
+				"all_routines":         state.Config.CachedRoutines,
+				"last_completed_title": state.LastCompletedTitle,
+				"last_completed_at":    state.LastCompletedAt,
+			}, nil
+		}
+	}
+
 	plan, err := e.workoutsSvc.ListWorkoutPlans(ctx, userID)
 	if err != nil {
 		return nil, err

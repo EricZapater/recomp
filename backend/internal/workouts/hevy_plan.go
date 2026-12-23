@@ -445,9 +445,9 @@ func (s *Service) GetWorkoutPlanConfigState(ctx context.Context, userID string) 
 func (s *Service) SaveWorkoutPlanConfig(ctx context.Context, userID string, in SaveWorkoutPlanConfigInput) (*HevyDiscoveryResponse, error) {
 	mode := strings.ToLower(strings.TrimSpace(in.Mode))
 	switch mode {
-	case PlanModeHevyRotation, PlanModeHevyFixed, PlanModeManual:
+	case PlanModeHevyRotation, PlanModeHevyFixed, PlanModeHevyTrainer, PlanModeManual:
 	default:
-		return nil, fmt.Errorf("mode de planificació no vàlid (hevy_rotation, hevy_fixed o manual)")
+		return nil, fmt.Errorf("mode de planificació no vàlid (hevy_rotation, hevy_fixed, hevy_trainer o manual)")
 	}
 
 	existing, err := s.repo.GetWorkoutPlanConfig(ctx, userID)
@@ -474,6 +474,14 @@ func (s *Service) SaveWorkoutPlanConfig(ctx context.Context, userID string, in S
 	if mode == PlanModeManual {
 		cfg.RotationOverrideID = ""
 		cfg.RotationOverrideSetAt = nil
+	} else if mode == PlanModeHevyTrainer {
+		cfg.RotationOverrideID = ""
+		cfg.RotationOverrideSetAt = nil
+		cfg.CachedRoutines = nil
+		cfg.RotationOrder = nil
+		if cfg.HevySourceLabel == "" {
+			cfg.HevySourceLabel = "Hevy Trainer"
+		}
 	} else if len(cfg.CachedRoutines) == 0 && len(existing.CachedRoutines) > 0 {
 		cfg.CachedRoutines = existing.CachedRoutines
 	}
@@ -569,7 +577,7 @@ func (s *Service) SelectRotationRoutine(ctx context.Context, userID, routineID s
 // RefreshLinkedHevyRoutines refreshes cached routines and linked weekday plans after a Hevy sync.
 func (s *Service) RefreshLinkedHevyRoutines(ctx context.Context, userID, apiKey string) {
 	cfg, err := s.repo.GetWorkoutPlanConfig(ctx, userID)
-	if err != nil || cfg.Mode == PlanModeManual || !cfg.AutoSyncExercises {
+	if err != nil || cfg.Mode == PlanModeManual || cfg.Mode == PlanModeHevyTrainer || !cfg.AutoSyncExercises {
 		return
 	}
 	routines, err := s.hevyClient.FetchRoutines(ctx, apiKey)
@@ -629,11 +637,40 @@ func (s *Service) RefreshLinkedHevyRoutines(ctx context.Context, userID, apiKey 
 	}
 }
 
+// GetDashboardTrainingContext returns the user's active workout plan mode and latest Hevy workout when in hevy_trainer mode.
+func (s *Service) GetDashboardTrainingContext(ctx context.Context, userID string) (string, *LastHevyWorkoutSummary) {
+	cfg, err := s.repo.GetWorkoutPlanConfig(ctx, userID)
+	if err != nil {
+		return PlanModeManual, nil
+	}
+	if cfg.Mode != PlanModeHevyTrainer {
+		return cfg.Mode, nil
+	}
+	recent, err := s.repo.ListRecentHevyWorkouts(ctx, userID, time.Now().AddDate(0, 0, -60), 1)
+	if err != nil || len(recent) == 0 {
+		return cfg.Mode, nil
+	}
+	w := recent[0]
+	title := "Sessió Hevy"
+	if w.Title != nil && strings.TrimSpace(*w.Title) != "" {
+		title = strings.TrimSpace(*w.Title)
+	}
+	return cfg.Mode, &LastHevyWorkoutSummary{
+		Title:           title,
+		StartedAt:       w.StartedAt,
+		DurationMinutes: w.DurationMinutes,
+		TotalVolumeKG:   w.TotalVolumeKG,
+	}
+}
+
 // ResolveTodayPlan resolves what workout session applies today using DB only (never hits Hevy HTTP API).
 func (s *Service) ResolveTodayPlan(ctx context.Context, userID, dayOfWeek string) (*ResolvedTodayPlan, error) {
 	cfg, err := s.repo.GetWorkoutPlanConfig(ctx, userID)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.Mode == PlanModeHevyTrainer {
+		return nil, nil
 	}
 
 	if cfg.Mode == PlanModeHevyRotation && len(cfg.CachedRoutines) > 0 {

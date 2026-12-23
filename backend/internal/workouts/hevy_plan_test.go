@@ -119,3 +119,16 @@ func TestResolveNextRotationRoutine(t *testing.T) {
 		t.Fatalf("expected override ignored after newer workout, got r2 want got %+v idx=%d", act, idx)
 	}
 }
+
+func TestHevyTrainerModeConstantAndEmptyRotation(t *testing.T) {
+	if PlanModeHevyTrainer != "hevy_trainer" {
+		t.Fatalf("expected PlanModeHevyTrainer=hevy_trainer, got %q", PlanModeHevyTrainer)
+	}
+	emptyCfg := WorkoutPlanConfig{Mode: PlanModeHevyTrainer}
+	if ord := orderRoutinesForRotation(emptyCfg); len(ord) != 0 {
+		t.Fatalf("expected empty rotation list for hevy_trainer, got %d items", len(ord))
+	}
+	if act, idx := resolveNextRotationRoutine(emptyCfg, nil); act != nil || idx != 0 {
+		t.Fatalf("expected nil active routine for empty config, got %+v idx=%d", act, idx)
+	}
+}

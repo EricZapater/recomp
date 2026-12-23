@@ -3,7 +3,9 @@ package body
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"time"
 )
 
 var ErrMetricNotFound = errors.New("registre corporal no trobat")
@@ -33,10 +35,12 @@ func scanMetric(s scanner) (BodyMetric, error) {
 	var m BodyMetric
 	var w, waist, bf sql.NullFloat64
 	var bfRange, front, side, ai, notes sql.NullString
+	var measRaw []byte
+	var hevySynced sql.NullTime
 
 	err := s.Scan(
 		&m.ID, &m.UserID, &m.RecordedAt, &w, &waist, &bf, &bfRange,
-		&front, &side, &ai, &notes, &m.CreatedAt, &m.UpdatedAt,
+		&measRaw, &front, &side, &ai, &notes, &hevySynced, &m.CreatedAt, &m.UpdatedAt,
 	)
 	if err != nil {
 		return m, err
@@ -53,6 +57,17 @@ func scanMetric(s scanner) (BodyMetric, error) {
 	if bfRange.Valid && bfRange.String != "" {
 		m.BodyFatRange = &bfRange.String
 	}
+	if len(measRaw) > 0 {
+		_ = json.Unmarshal(measRaw, &m.Measurements)
+	}
+	// Mirror waist_cm <-> measurements.waist_cm for backward compatibility
+	if m.WaistCM != nil && m.Measurements.WaistCM == nil {
+		v := *m.WaistCM
+		m.Measurements.WaistCM = &v
+	} else if m.WaistCM == nil && m.Measurements.WaistCM != nil {
+		v := *m.Measurements.WaistCM
+		m.WaistCM = &v
+	}
 	if front.Valid && front.String != "" {
 		m.FrontPhotoKey = &front.String
 	}
@@ -65,14 +80,19 @@ func scanMetric(s scanner) (BodyMetric, error) {
 	if notes.Valid && notes.String != "" {
 		m.Notes = &notes.String
 	}
+	if hevySynced.Valid {
+		t := hevySynced.Time
+		m.HevySyncedAt = &t
+	}
 	return m, nil
 }
 
 const selectMetricCols = `
 	id, user_id::text, TO_CHAR(recorded_at, 'YYYY-MM-DD'),
 	weight_kg, waist_cm, body_fat_est_pct, body_fat_range,
+	COALESCE(measurements, '{}'::jsonb),
 	front_photo_key, side_photo_key, ai_visual_analysis, notes,
-	created_at, updated_at`
+	hevy_synced_at, created_at, updated_at`
 
 func (r *Repository) ListMetrics(ctx context.Context, userID string, limit int) ([]BodyMetric, error) {
 	rows, err := r.db.QueryContext(ctx, `
@@ -166,30 +186,60 @@ func (r *Repository) GetMetricByDate(ctx context.Context, userID, dateStr string
 	return &m, nil
 }
 
-func (r *Repository) UpsertMetric(ctx context.Context, m BodyMetric) (*BodyMetric, error) {
+func (r *Repository) UpsertMetric(ctx context.Context, m BodyMetric, replaceMeasurements bool) (*BodyMetric, error) {
+	measJSON, err := json.Marshal(m.Measurements)
+	if err != nil || len(measJSON) == 0 {
+		measJSON = []byte("{}")
+	}
+
+	measConflictExpr := "COALESCE(body_metrics.measurements, '{}'::jsonb) || EXCLUDED.measurements"
+	if replaceMeasurements {
+		measConflictExpr = "EXCLUDED.measurements"
+	}
+
 	row := r.db.QueryRowContext(ctx, `
 		INSERT INTO body_metrics (
 			user_id, recorded_at, weight_kg, waist_cm, body_fat_est_pct, body_fat_range,
-			front_photo_key, side_photo_key, ai_visual_analysis, notes, updated_at
+			measurements, front_photo_key, side_photo_key, ai_visual_analysis, notes, hevy_synced_at, updated_at
 		) VALUES (
 			$1, $2::date, $3, $4, $5, $6,
-			$7, $8, $9, $10, NOW()
+			$7::jsonb, $8, $9, $10, $11, $12, NOW()
 		)
 		ON CONFLICT (user_id, recorded_at) DO UPDATE SET
 			weight_kg = COALESCE(EXCLUDED.weight_kg, body_metrics.weight_kg),
 			waist_cm = COALESCE(EXCLUDED.waist_cm, body_metrics.waist_cm),
 			body_fat_est_pct = COALESCE(EXCLUDED.body_fat_est_pct, body_metrics.body_fat_est_pct),
 			body_fat_range = COALESCE(EXCLUDED.body_fat_range, body_metrics.body_fat_range),
+			measurements = `+measConflictExpr+`,
 			front_photo_key = COALESCE(EXCLUDED.front_photo_key, body_metrics.front_photo_key),
 			side_photo_key = COALESCE(EXCLUDED.side_photo_key, body_metrics.side_photo_key),
 			ai_visual_analysis = COALESCE(EXCLUDED.ai_visual_analysis, body_metrics.ai_visual_analysis),
 			notes = COALESCE(EXCLUDED.notes, body_metrics.notes),
+			hevy_synced_at = COALESCE(EXCLUDED.hevy_synced_at, body_metrics.hevy_synced_at),
 			updated_at = NOW()
 		RETURNING `+selectMetricCols,
 		m.UserID, m.RecordedAt, m.WeightKG, m.WaistCM, m.BodyFatEstPct, m.BodyFatRange,
-		m.FrontPhotoKey, m.SidePhotoKey, m.AIVisualAnalysis, m.Notes,
+		string(measJSON), m.FrontPhotoKey, m.SidePhotoKey, m.AIVisualAnalysis, m.Notes, m.HevySyncedAt,
 	)
 	saved, err := scanMetric(row)
+	if err != nil {
+		return nil, err
+	}
+	return &saved, nil
+}
+
+func (r *Repository) MarkHevySynced(ctx context.Context, userID, dateStr string, syncedAt time.Time) (*BodyMetric, error) {
+	row := r.db.QueryRowContext(ctx, `
+		UPDATE body_metrics
+		SET hevy_synced_at = $3, updated_at = NOW()
+		WHERE user_id = $1 AND recorded_at = $2::date
+		RETURNING `+selectMetricCols,
+		userID, dateStr, syncedAt,
+	)
+	saved, err := scanMetric(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrMetricNotFound
+	}
 	if err != nil {
 		return nil, err
 	}

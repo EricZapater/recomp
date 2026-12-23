@@ -503,6 +503,16 @@ func (s *Service) evaluateCondition(
 		}, true, nil
 
 	case TypeWorkout:
+		var planMode string
+		_ = s.db.QueryRowContext(ctx, `
+			SELECT COALESCE(workout_plan_config->>'mode', 'manual')
+			FROM user_settings
+			WHERE user_id = $1::uuid`,
+			u.UserID,
+		).Scan(&planMode)
+		if planMode == "hevy_trainer" {
+			return webpush.PushPayload{}, false, nil
+		}
 		weekday := strings.ToLower(localNow.Weekday().String())
 		var name, sessionType string
 		var durationMin int

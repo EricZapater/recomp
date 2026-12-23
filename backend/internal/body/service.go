@@ -23,12 +23,15 @@ import (
 
 // UpsertMetricInput defines manual body metric fields.
 type UpsertMetricInput struct {
-	RecordedAt    string   `json:"recorded_at"`
-	WeightKG      *float64 `json:"weight_kg"`
-	WaistCM       *float64 `json:"waist_cm"`
-	BodyFatEstPct *float64 `json:"body_fat_est_pct"`
-	BodyFatRange  *string  `json:"body_fat_range"`
-	Notes         *string  `json:"notes"`
+	RecordedAt          string                `json:"recorded_at"`
+	WeightKG            *float64              `json:"weight_kg"`
+	WaistCM             *float64              `json:"waist_cm"`
+	BodyFatEstPct       *float64              `json:"body_fat_est_pct"`
+	BodyFatRange        *string               `json:"body_fat_range"`
+	Measurements        *BodyTapeMeasurements `json:"measurements"`
+	ReplaceMeasurements bool                  `json:"replace_measurements"`
+	Notes               *string               `json:"notes"`
+	SyncToHevy          bool                  `json:"sync_to_hevy"`
 }
 
 // Service implements body metrics tracking and multi-provider visual progress analysis.
@@ -38,6 +41,7 @@ type Service struct {
 	storage       *storage.Storage
 	aiRouter      *ai.Router
 	consensusLogs ai.ConsensusLogRecorder
+	hevySync      HevyMeasurementsSyncer
 	assetsDir     string
 }
 
@@ -102,13 +106,57 @@ func (s *Service) ListMetrics(ctx context.Context, userID string, limit int) (*B
 	}
 	trends := ComputeMovingAvg7D(ascMetrics)
 
+	hevyConfigured := false
+	if s.hevySync != nil {
+		hevyConfigured = s.hevySync.IsHevyConfigured(ctx, userID)
+	}
+
 	return &BodyMetricsListResponse{
 		Metrics:           descMetrics,
 		Trends:            trends,
 		Milestones:        userCfg.Milestones,
 		InitialWeightKG:   userCfg.InitialWeightKG,
 		InitialBodyFatPct: userCfg.InitialBodyFatPct,
+		HevyConfigured:    hevyConfigured,
 	}, nil
+}
+
+func validateMeasurementRange(label string, v *float64, min, max float64) error {
+	if v != nil && (*v < min || *v > max) {
+		return fmt.Errorf("%s fora de rang (%.0f–%.0f)", label, min, max)
+	}
+	return nil
+}
+
+func validateTapeMeasurements(m BodyTapeMeasurements) error {
+	checks := []struct {
+		label string
+		val   *float64
+		min   float64
+		max   float64
+	}{
+		{"Massa magra (kg)", m.LeanMassKG, 15, 250},
+		{"Coll (cm)", m.NeckCM, 20, 80},
+		{"Espatlles (cm)", m.ShoulderCM, 60, 220},
+		{"Pit (cm)", m.ChestCM, 50, 220},
+		{"Bíceps esquerre (cm)", m.LeftBicepCM, 15, 80},
+		{"Bíceps dret (cm)", m.RightBicepCM, 15, 80},
+		{"Avantbraç esquerre (cm)", m.LeftForearmCM, 12, 65},
+		{"Avantbraç dret (cm)", m.RightForearmCM, 12, 65},
+		{"Cintura (cm)", m.WaistCM, 35, 250},
+		{"Abdomen (cm)", m.AbdomenCM, 35, 250},
+		{"Malucs (cm)", m.HipsCM, 35, 250},
+		{"Cuixa esquerra (cm)", m.LeftThighCM, 25, 130},
+		{"Cuixa dreta (cm)", m.RightThighCM, 25, 130},
+		{"Bessó esquerre (cm)", m.LeftCalfCM, 18, 85},
+		{"Bessó dret (cm)", m.RightCalfCM, 18, 85},
+	}
+	for _, c := range checks {
+		if err := validateMeasurementRange(c.label, c.val, c.min, c.max); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) UpsertMetric(ctx context.Context, userID, dateOverride string, in UpsertMetricInput) (*BodyMetric, error) {
@@ -127,31 +175,135 @@ func (s *Service) UpsertMetric(ctx context.Context, userID, dateOverride string,
 		return nil, err
 	}
 
-	if in.WeightKG != nil && (*in.WeightKG < 25 || *in.WeightKG > 350) {
-		return nil, fmt.Errorf("pes corporal fora de rang")
+	if err := validateMeasurementRange("pes corporal", in.WeightKG, 25, 350); err != nil {
+		return nil, err
 	}
-	if in.WaistCM != nil && (*in.WaistCM < 35 || *in.WaistCM > 250) {
-		return nil, fmt.Errorf("perímetre de cintura fora de rang")
+	if err := validateMeasurementRange("perímetre de cintura", in.WaistCM, 35, 250); err != nil {
+		return nil, err
 	}
-	if in.BodyFatEstPct != nil && (*in.BodyFatEstPct < 2 || *in.BodyFatEstPct > 70) {
-		return nil, fmt.Errorf("percentatge de greix fora de rang")
+	if err := validateMeasurementRange("percentatge de greix", in.BodyFatEstPct, 2, 70); err != nil {
+		return nil, err
+	}
+
+	var meas BodyTapeMeasurements
+	if in.Measurements != nil {
+		meas = *in.Measurements
+	}
+	// Mirror waist_cm <-> measurements.waist_cm
+	waist := in.WaistCM
+	if waist != nil {
+		v := *waist
+		meas.WaistCM = &v
+	} else if meas.WaistCM != nil {
+		v := *meas.WaistCM
+		waist = &v
+	}
+
+	if err := validateTapeMeasurements(meas); err != nil {
+		return nil, err
 	}
 
 	saved, err := s.repo.UpsertMetric(ctx, BodyMetric{
 		UserID:        userID,
 		RecordedAt:    normDate,
 		WeightKG:      in.WeightKG,
-		WaistCM:       in.WaistCM,
+		WaistCM:       waist,
 		BodyFatEstPct: in.BodyFatEstPct,
 		BodyFatRange:  in.BodyFatRange,
+		Measurements:  meas,
 		Notes:         in.Notes,
-	})
+	}, in.ReplaceMeasurements)
 	if err != nil {
 		return nil, err
 	}
+
+	if in.SyncToHevy && s.hevySync != nil && s.hevySync.IsHevyConfigured(ctx, userID) {
+		if saved.WeightKG != nil || saved.BodyFatEstPct != nil || saved.WaistCM != nil || saved.Measurements.HasAny() {
+			if pushErr := s.hevySync.PushBodyMeasurement(ctx, userID, saved.RecordedAt, metricToHevyData(saved)); pushErr != nil {
+				log.Printf("hevy body sync failed user_id=%s date=%s err=%v", userID, saved.RecordedAt, pushErr)
+				msg := pushErr.Error()
+				saved.HevySyncError = &msg
+			} else if synced, markErr := s.repo.MarkHevySynced(ctx, userID, saved.RecordedAt, time.Now().UTC()); markErr == nil {
+				saved = synced
+			} else {
+				log.Printf("hevy body mark synced failed user_id=%s date=%s err=%v", userID, saved.RecordedAt, markErr)
+			}
+		}
+	}
+
 	list := []BodyMetric{*saved}
 	s.attachPresignedURLs(ctx, list)
 	return &list[0], nil
+}
+
+// SyncDateToHevy pushes the recorded body metric for dateStr to Hevy.
+func (s *Service) SyncDateToHevy(ctx context.Context, userID, dateStr string) (*BodyMetric, error) {
+	if s.hevySync == nil || !s.hevySync.IsHevyConfigured(ctx, userID) {
+		return nil, fmt.Errorf("integració amb Hevy no configurada")
+	}
+	userCfg, err := s.settingsRepo.GetSettings(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	loc := nutrition.LoadUserLocation(userCfg.Timezone)
+	normDate, _, _, err := nutrition.DayBounds(dateStr, loc)
+	if err != nil {
+		return nil, err
+	}
+	metric, err := s.repo.GetMetricByDate(ctx, userID, normDate)
+	if err != nil {
+		return nil, err
+	}
+	if metric.WeightKG == nil && metric.BodyFatEstPct == nil && metric.WaistCM == nil && !metric.Measurements.HasAny() {
+		return nil, fmt.Errorf("aquest registre no té mesures numèriques per pujar a Hevy")
+	}
+	if err := s.hevySync.PushBodyMeasurement(ctx, userID, normDate, metricToHevyData(metric)); err != nil {
+		return nil, err
+	}
+	updated, err := s.repo.MarkHevySynced(ctx, userID, normDate, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	list := []BodyMetric{*updated}
+	s.attachPresignedURLs(ctx, list)
+	return &list[0], nil
+}
+
+// ImportFromHevy pulls body measurements from Hevy and merges them into body_metrics.
+func (s *Service) ImportFromHevy(ctx context.Context, userID string) (*HevyImportResult, error) {
+	if s.hevySync == nil || !s.hevySync.IsHevyConfigured(ctx, userID) {
+		return nil, fmt.Errorf("integració amb Hevy no configurada")
+	}
+	items, err := s.hevySync.PullBodyMeasurements(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	out := &HevyImportResult{UpdatedDates: make([]string, 0, len(items))}
+	for _, it := range items {
+		if strings.TrimSpace(it.Date) == "" {
+			continue
+		}
+		if it.WeightKG == nil && it.FatPercent == nil && !it.Measurements.HasAny() {
+			continue
+		}
+		_, err := s.repo.UpsertMetric(ctx, BodyMetric{
+			UserID:        userID,
+			RecordedAt:    it.Date,
+			WeightKG:      it.WeightKG,
+			WaistCM:       it.Measurements.WaistCM,
+			BodyFatEstPct: it.FatPercent,
+			Measurements:  it.Measurements,
+			HevySyncedAt:  &now,
+		}, false)
+		if err != nil {
+			log.Printf("hevy body import upsert failed user_id=%s date=%s err=%v", userID, it.Date, err)
+			continue
+		}
+		out.Imported++
+		out.UpdatedDates = append(out.UpdatedDates, it.Date)
+	}
+	return out, nil
 }
 
 func (s *Service) DeleteMetric(ctx context.Context, userID, dateStr string) error {
@@ -267,7 +419,7 @@ func (s *Service) AnalyzeProgress(
 		FrontPhotoKey: frontKeyPtr,
 		SidePhotoKey:  sideKeyPtr,
 		Notes:         notes,
-	})
+	}, false)
 	if err != nil {
 		return nil, err
 	}
@@ -356,8 +508,21 @@ func (s *Service) AnalyzeProgress(
 			"milestones":           userCfg.Milestones,
 			"kcal_target":          userCfg.KcalTarget,
 		},
-		"recent_body_trends":     trends,
-		"recent_weekly_volumes":  volumes,
+		"recent_body_trends":    trends,
+		"recent_weekly_volumes": volumes,
+	}
+	if saved.Measurements.HasAny() {
+		contextPayload["latest_tape_measurements"] = saved.Measurements
+	} else {
+		for i := len(ascAll) - 1; i >= 0; i-- {
+			if ascAll[i].Measurements.HasAny() {
+				contextPayload["latest_tape_measurements"] = map[string]any{
+					"recorded_at":  ascAll[i].RecordedAt,
+					"measurements": ascAll[i].Measurements,
+				}
+				break
+			}
+		}
 	}
 	ctxBytes, _ := json.Marshal(contextPayload)
 	parts = append(parts, gemini.NewTextPart("Context numèric de l'usuari (JSON):\n"+string(ctxBytes)))
@@ -427,7 +592,7 @@ func (s *Service) AnalyzeProgress(
 		BodyFatEstPct:    &finalRes.EstimatedBodyFatPct,
 		BodyFatRange:     &finalRes.BodyFatRange,
 		AIVisualAnalysis: &finalRes.ReportMarkdown,
-	})
+	}, false)
 	if err != nil {
 		return nil, err
 	}

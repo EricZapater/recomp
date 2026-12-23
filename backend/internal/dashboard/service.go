@@ -34,18 +34,21 @@ type DailyProgress struct {
 
 // DashboardResponse is the full payload for GET /api/dashboard.
 type DashboardResponse struct {
-	Date      string                 `json:"date"`
-	Timezone  string                 `json:"timezone"`
-	Targets   DashboardTargets       `json:"targets"`
-	Daily     DailyProgress          `json:"daily"`
-	TodayPlan *PlannedWorkoutSummary `json:"today_plan"`
-	Weekly    WeeklyAdherence        `json:"weekly"`
-	Meals     []nutrition.Meal       `json:"meals"`
-	Storage   string                 `json:"storage"`
+	Date            string                           `json:"date"`
+	Timezone        string                           `json:"timezone"`
+	Targets         DashboardTargets                 `json:"targets"`
+	Daily           DailyProgress                    `json:"daily"`
+	TodayPlan       *PlannedWorkoutSummary           `json:"today_plan"`
+	WorkoutPlanMode string                           `json:"workout_plan_mode,omitempty"`
+	LastHevyWorkout *workouts.LastHevyWorkoutSummary `json:"last_hevy_workout,omitempty"`
+	Weekly          WeeklyAdherence                  `json:"weekly"`
+	Meals           []nutrition.Meal                 `json:"meals"`
+	Storage         string                           `json:"storage"`
 }
 
 type workoutPlanResolver interface {
 	ResolveTodayPlan(ctx context.Context, userID, dayOfWeek string) (*workouts.ResolvedTodayPlan, error)
+	GetDashboardTrainingContext(ctx context.Context, userID string) (string, *workouts.LastHevyWorkoutSummary)
 }
 
 // Service coordinates dashboard aggregation across settings, nutrition, workouts, and activity.
@@ -109,7 +112,10 @@ func (s *Service) GetDashboard(ctx context.Context, userID, dateStr string) (*Da
 
 	dayOfWeek := strings.ToLower(dayStart.Weekday().String())
 	var plan *PlannedWorkoutSummary
+	var workoutPlanMode string
+	var lastHevy *workouts.LastHevyWorkoutSummary
 	if s.workoutPlanner != nil {
+		workoutPlanMode, lastHevy = s.workoutPlanner.GetDashboardTrainingContext(ctx, userID)
 		resolved, rErr := s.workoutPlanner.ResolveTodayPlan(ctx, userID, dayOfWeek)
 		if rErr != nil {
 			return nil, rErr
@@ -204,8 +210,10 @@ func (s *Service) GetDashboard(ctx context.Context, userID, dateStr string) (*Da
 			Remaining: remaining,
 			Activity:  activity,
 		},
-		TodayPlan: plan,
-		Weekly:    weekly,
+		TodayPlan:       plan,
+		WorkoutPlanMode: workoutPlanMode,
+		LastHevyWorkout: lastHevy,
+		Weekly:          weekly,
 		Meals:     meals,
 		Storage:   storageMode,
 	}, nil

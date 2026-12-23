@@ -66,12 +66,21 @@ type WorkoutPlanDay struct {
 const (
 	PlanModeHevyRotation = "hevy_rotation"
 	PlanModeHevyFixed    = "hevy_fixed"
+	PlanModeHevyTrainer  = "hevy_trainer"
 	PlanModeManual       = "manual"
 
 	HevySourceFolder        = "folder"
 	HevySourceMyRoutines    = "my_routines"
 	HevySourceRecentHistory = "recent_history"
 )
+
+// LastHevyWorkoutSummary captures the most recent synced Hevy workout for display on the dashboard.
+type LastHevyWorkoutSummary struct {
+	Title           string    `json:"title"`
+	StartedAt       time.Time `json:"started_at"`
+	DurationMinutes *int      `json:"duration_minutes,omitempty"`
+	TotalVolumeKG   *float64  `json:"total_volume_kg,omitempty"`
+}
 
 // WorkoutPlanConfig persists how the user schedules training (Hevy rotation, Hevy fixed days, or manual).
 type WorkoutPlanConfig struct {
