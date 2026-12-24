@@ -483,9 +483,14 @@ export function GamificationPage() {
           {/* Today Live Preview */}
           <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Sparkles className="h-4 w-4 text-emerald-400" aria-hidden="true" />
                 <h2 className="text-sm font-semibold text-white">Previsió d&apos;avui ({today_preview.date})</h2>
+                {today_preview.off_day && (
+                  <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                    {today_preview.off_day.label ? `Dia lliure: ${today_preview.off_day.label}` : 'Dia lliure'}
+                  </span>
+                )}
               </div>
               <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-emerald-300">
                 {formatSigned(today_preview.xp_delta, ' XP')} · {formatSigned(today_preview.rc_delta, ' RC')}

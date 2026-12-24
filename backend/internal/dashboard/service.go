@@ -41,6 +41,7 @@ type DashboardResponse struct {
 	TodayPlan       *PlannedWorkoutSummary           `json:"today_plan"`
 	WorkoutPlanMode string                           `json:"workout_plan_mode,omitempty"`
 	LastHevyWorkout *workouts.LastHevyWorkoutSummary `json:"last_hevy_workout,omitempty"`
+	OffDay          *settings.OffDay                 `json:"off_day,omitempty"`
 	Weekly          WeeklyAdherence                  `json:"weekly"`
 	Meals           []nutrition.Meal                 `json:"meals"`
 	Storage         string                           `json:"storage"`
@@ -141,6 +142,8 @@ func (s *Service) GetDashboard(ctx context.Context, userID, dateStr string) (*Da
 		}
 	}
 
+	offDay, _ := s.settingsRepo.GetOffDay(ctx, userID, normDate)
+
 	effKcal := userCfg.KcalTarget
 	effProt := userCfg.ProteinGTarget
 	effCarbs := userCfg.CarbsGTarget
@@ -148,7 +151,8 @@ func (s *Service) GetDashboard(ctx context.Context, userID, dateStr string) (*Da
 	dayMode := "standard"
 	if userCfg.NutritionDayTargets.Enabled {
 		hasWorkoutToday, _ := s.repo.HasWorkoutOnDate(ctx, userID, dayStart, dayEnd)
-		isTrainingDay := hasWorkoutToday || (plan != nil && plan.SessionType != "rest")
+		isOffWorkouts := offDay != nil && offDay.SkipWorkouts && !hasWorkoutToday
+		isTrainingDay := hasWorkoutToday || (!isOffWorkouts && plan != nil && plan.SessionType != "rest")
 		if isTrainingDay {
 			dayMode = "training"
 			effKcal += userCfg.NutritionDayTargets.TrainingKcalDelta
@@ -213,6 +217,7 @@ func (s *Service) GetDashboard(ctx context.Context, userID, dateStr string) (*Da
 		TodayPlan:       plan,
 		WorkoutPlanMode: workoutPlanMode,
 		LastHevyWorkout: lastHevy,
+		OffDay:          offDay,
 		Weekly:          weekly,
 		Meals:     meals,
 		Storage:   storageMode,

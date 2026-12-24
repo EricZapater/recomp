@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus, RefreshCw, ShieldAlert, Upload } from 'lucide-react';
+import { listOffDays } from '../api/offDays';
 import { fetchIntegrations, fetchSettings, importDefaults } from '../api/settings';
 import {
   createManualWorkout,
@@ -22,12 +23,15 @@ import type {
   DailyActivity,
   DayOfWeek,
   IntegrationsStatus,
+  OffDay,
   UpsertDailyActivityPayload,
   UpsertPlanDayPayload,
   Workout,
   WorkoutPlanDay,
   WorkoutSource,
 } from '../types/api';
+
+import { getTodayLocalISO } from '../utils/dates';
 
 type TabKey = 'plan' | 'history' | 'activity';
 
@@ -66,6 +70,7 @@ export function WorkoutsPage() {
   const [plan, setPlan] = useState<WorkoutPlanDay[]>([]);
   const [workouts, setWorkouts] = useState<Workout[]>([]);
   const [activity, setActivity] = useState<DailyActivity[]>([]);
+  const [todayOffDay, setTodayOffDay] = useState<OffDay | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [syncingAll, setSyncingAll] = useState(false);
@@ -88,12 +93,14 @@ export function WorkoutsPage() {
   const [savingManual, setSavingManual] = useState(false);
 
   const loadAll = useCallback(async (source: WorkoutSource | 'all') => {
-    const [integ, cfg, pl, wk, act] = await Promise.all([
+    const today = getTodayLocalISO();
+    const [integ, cfg, pl, wk, act, offRes] = await Promise.all([
       fetchIntegrations(),
       fetchSettings(),
       listWorkoutPlan(),
       listWorkouts(30, source),
       listDailyActivity(14),
+      listOffDays(today, today).catch(() => [] as OffDay[]),
     ]);
     setIntegrations(integ);
     setMfaRequired(integ.garmin_mfa_pending);
@@ -102,6 +109,7 @@ export function WorkoutsPage() {
     setPlan(pl);
     setWorkouts(wk);
     setActivity(act);
+    setTodayOffDay(offRes[0] ?? null);
   }, []);
 
   useEffect(() => {
@@ -251,6 +259,15 @@ export function WorkoutsPage() {
           <span>{showManualForm ? 'Tancar formulari' : 'Registrar cardio / activitat'}</span>
         </button>
       </div>
+
+      {todayOffDay?.skip_workouts && (
+        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-100">
+          <strong className="text-amber-200">
+            {todayOffDay.label ? `Dia lliure (${todayOffDay.label}):` : 'Dia lliure:'}
+          </strong>{' '}
+          l&apos;entrenament és opcional avui i no hi ha penalitzacions. Si entrenes, compta com a extra (+25 XP / +10 RC)!
+        </div>
+      )}
 
       {showManualForm && (
         <form onSubmit={handleSaveManualWorkout} className="space-y-3 rounded-2xl border border-indigo-500/30 bg-slate-900/80 p-4">

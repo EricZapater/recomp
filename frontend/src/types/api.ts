@@ -62,6 +62,14 @@ export interface UpdateNutritionPlanPayload {
   nutrition_day_targets: NutritionDayTargets;
 }
 
+export interface OffDay {
+  date: string;
+  label: string;
+  skip_meals: boolean;
+  skip_workouts: boolean;
+  created_at?: string;
+}
+
 export interface UserSettings {
   user_id: string;
   sex: string | null;
@@ -400,6 +408,7 @@ export interface DashboardData {
     duration_minutes?: number | null;
     total_volume_kg?: number | null;
   } | null;
+  off_day?: OffDay | null;
   weekly: {
     week_start: string;
     week_end: string;
@@ -846,6 +855,11 @@ export interface TodayPreview {
   int_delta: number;
   is_flex_day: boolean;
   is_paused: boolean;
+  off_day?: {
+    label: string;
+    skip_meals: boolean;
+    skip_workouts: boolean;
+  } | null;
   events: DayEventPreview[];
 }
 

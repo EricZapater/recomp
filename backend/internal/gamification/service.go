@@ -110,7 +110,7 @@ func (s *Service) settleDay(
 					p.Shields++
 				}
 			}
-		} else if !dayData.IsFlexDay && p.TrackingStreak > 0 {
+		} else if !dayData.IsFlexDay && !dayData.IsOffDay() && p.TrackingStreak > 0 {
 			if p.Shields > 0 {
 				inserted, _, insErr := s.repo.InsertLedgerEvent(ctx, userID, dateStr, fmt.Sprintf("shield_auto:%s", dateStr), DayEvent{
 					Category:    "system",
@@ -501,6 +501,13 @@ func (s *Service) GetOverview(ctx context.Context, userID string) (*OverviewResp
 		IsFlexDay: todayData.IsFlexDay,
 		IsPaused:  todayData.IsPaused,
 		Events:    todayEvents,
+	}
+	if todayData.IsOffDay() {
+		preview.OffDay = &OffDayInfo{
+			Label:        todayData.OffDayLabel,
+			SkipMeals:    todayData.OffDaySkipMeals,
+			SkipWorkouts: todayData.OffDaySkipWorkouts,
+		}
 	}
 	if preview.Events == nil {
 		preview.Events = []DayEvent{}

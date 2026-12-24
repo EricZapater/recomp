@@ -16,6 +16,7 @@ import {
   updateMeal,
   updateMealTemplate,
 } from '../api/nutrition';
+import { listOffDays } from '../api/offDays';
 import { fetchSettings, importDefaults } from '../api/settings';
 import { DateNavigator } from '../components/DateNavigator';
 import { MealsDiaryTab } from '../components/nutrition/MealsDiaryTab';
@@ -28,6 +29,7 @@ import type {
   MacroTotals,
   Meal,
   MealTemplate,
+  OffDay,
   RecentMeal,
   TemplatePayload,
   UpdateMealPayload,
@@ -49,6 +51,7 @@ export function MealsPage() {
   const [recentMeals, setRecentMeals] = useState<RecentMeal[]>([]);
   const [templates, setTemplates] = useState<MealTemplate[]>([]);
   const [equivalents, setEquivalents] = useState<CarbEquivalent[]>([]);
+  const [offDay, setOffDay] = useState<OffDay | null>(null);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -57,13 +60,15 @@ export function MealsPage() {
   };
 
   const loadDayData = useCallback(async (dateStr: string) => {
-    const [dailyRes, recentRes] = await Promise.all([
+    const [dailyRes, recentRes, offRes] = await Promise.all([
       listMealsByDate(dateStr),
       listRecentMeals(15, 20),
+      listOffDays(dateStr, dateStr).catch(() => [] as OffDay[]),
     ]);
     setMeals(dailyRes.meals);
     setTotals(dailyRes.totals);
     setRecentMeals(recentRes);
+    setOffDay(offRes[0] ?? null);
   }, []);
 
   const loadReferences = useCallback(async () => {
@@ -248,6 +253,15 @@ export function MealsPage() {
       </div>
 
       <DateNavigator date={selectedDate} onChange={handleDateChange} />
+
+      {offDay?.skip_meals && (
+        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-100">
+          <strong className="text-amber-200">
+            {offDay.label ? `Dia lliure (${offDay.label}):` : 'Dia lliure:'}
+          </strong>{' '}
+          no cal reportar àpats avui ni hi ha penalitzacions. Si registres menjar, compta com a extra (+15 XP).
+        </div>
+      )}
 
       {/* Compact remaining macros bar */}
       <div className="grid grid-cols-4 gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-3 text-center tabular-nums">

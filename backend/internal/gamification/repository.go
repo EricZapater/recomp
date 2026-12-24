@@ -561,6 +561,25 @@ func (r *Repository) LoadDayData(ctx context.Context, userID, dateStr, tz string
 	}
 	d.IsFlexDay = flex
 
+	// 1b. Off day ("dia lliure / sense report")
+	var offLabel sql.NullString
+	var skipMeals, skipWorkouts bool
+	err = r.db.QueryRowContext(ctx, `
+		SELECT COALESCE(label, ''), skip_meals, skip_workouts
+		FROM user_off_days
+		WHERE user_id = $1::uuid AND off_date = $2::date`,
+		userID, dateStr,
+	).Scan(&offLabel, &skipMeals, &skipWorkouts)
+	if err == nil {
+		d.OffDaySkipMeals = skipMeals
+		d.OffDaySkipWorkouts = skipWorkouts
+		if offLabel.Valid {
+			d.OffDayLabel = offLabel.String
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return d, err
+	}
+
 	// 2. Meals
 	if err := r.db.QueryRowContext(ctx, `
 		SELECT COUNT(*)::int, COALESCE(SUM(kcal), 0)::int, COALESCE(SUM(protein_g), 0)::float8

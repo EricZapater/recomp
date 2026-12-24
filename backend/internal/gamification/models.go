@@ -147,6 +147,13 @@ type TargetsInput struct {
 	CardioSessionsTarget   int
 }
 
+// OffDayInfo exposes off-day metadata inside TodayPreview.
+type OffDayInfo struct {
+	Label        string `json:"label"`
+	SkipMeals    bool   `json:"skip_meals"`
+	SkipWorkouts bool   `json:"skip_workouts"`
+}
+
 // DayData aggregates all real user activity for a single local calendar day.
 type DayData struct {
 	Date               string
@@ -166,6 +173,19 @@ type DayData struct {
 	HasCoachChat       bool
 	IsPaused           bool
 	IsFlexDay          bool
+	OffDaySkipMeals    bool
+	OffDaySkipWorkouts bool
+	OffDayLabel        string
+}
+
+// IsOffDay reports whether the day is marked as optional for meals and/or workouts.
+func (d DayData) IsOffDay() bool {
+	return d.OffDaySkipMeals || d.OffDaySkipWorkouts
+}
+
+// IsFullOffDay reports whether both meal and workout reporting are optional.
+func (d DayData) IsFullOffDay() bool {
+	return d.OffDaySkipMeals && d.OffDaySkipWorkouts
 }
 
 // DayEvent represents one deterministic ledger event produced by EvaluateDay.
@@ -193,9 +213,10 @@ type TodayPreview struct {
 	VITDelta  int        `json:"vit_delta"`
 	RECDelta  int        `json:"rec_delta"`
 	INTDelta  int        `json:"int_delta"`
-	IsFlexDay bool       `json:"is_flex_day"`
-	IsPaused  bool       `json:"is_paused"`
-	Events    []DayEvent `json:"events"`
+	IsFlexDay bool        `json:"is_flex_day"`
+	IsPaused  bool        `json:"is_paused"`
+	OffDay    *OffDayInfo `json:"off_day,omitempty"`
+	Events    []DayEvent  `json:"events"`
 }
 
 // DaySettlementSummary captures settlement output for morning briefing and push notifications.

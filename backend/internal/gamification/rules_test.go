@@ -174,3 +174,90 @@ func TestStepsOnlyAndCardioModesInGamification(t *testing.T) {
 		t.Fatalf("expected weekly_cardio mission with target 3, got %+v", cMissions)
 	}
 }
+
+func TestEvaluateDayOffDayModes(t *testing.T) {
+	targets := TargetsInput{KcalTarget: 2100, ProteinGTarget: 180, StepsTarget: 7500}
+	shortSleep := 320
+
+	// 1. Full off day with zero activity -> no penalties, neutral rest event
+	restOff := DayData{
+		Date:               "2026-12-25",
+		PlannedSessionType: "strength",
+		OffDaySkipMeals:    true,
+		OffDaySkipWorkouts: true,
+		OffDayLabel:        "Nadal",
+	}
+	restEvents := EvaluateDay(restOff, targets, false)
+	if len(restEvents) != 1 || restEvents[0].KeySuffix != "off_day_rest" {
+		t.Fatalf("expected single off_day_rest event, got %+v", restEvents)
+	}
+	for _, ev := range restEvents {
+		if ev.INTDelta < 0 || ev.VITDelta < 0 || ev.STRDelta < 0 || ev.ENDDelta < 0 || ev.RECDelta < 0 {
+			t.Fatalf("did not expect any negative delta on off day, got %+v", ev)
+		}
+	}
+
+	// 2. Full off day with overeat, low protein, and short sleep -> zero penalties + extra meal bonus
+	mealOff := DayData{
+		Date:               "2026-12-24",
+		MealsCount:         3,
+		ConsumedKcal:       3200,
+		ConsumedProteinG:   80,
+		SleepMinutes:       &shortSleep,
+		PlannedSessionType: "strength",
+		OffDaySkipMeals:    true,
+		OffDaySkipWorkouts: true,
+		OffDayLabel:        "Nit de Nadal",
+	}
+	mealEvents := EvaluateDay(mealOff, targets, false)
+	if !hasEvent(mealEvents, "honest_meals") || !hasEvent(mealEvents, "off_day_meals_extra") {
+		t.Fatalf("expected honest_meals and off_day_meals_extra, got %+v", mealEvents)
+	}
+	for _, ev := range mealEvents {
+		if ev.INTDelta < 0 || ev.VITDelta < 0 || ev.STRDelta < 0 || ev.ENDDelta < 0 || ev.RECDelta < 0 {
+			t.Fatalf("did not expect negative delta on full off day, got %+v", ev)
+		}
+	}
+
+	// 3. Off day with strength workout -> normal strength reward + off_day_workout_extra
+	wkOff := DayData{
+		Date:               "2026-12-31",
+		StrengthWorkouts:   1,
+		OffDaySkipMeals:    false,
+		OffDaySkipWorkouts: true,
+		OffDayLabel:        "Cap d'Any",
+	}
+	wkEvents := EvaluateDay(wkOff, targets, false)
+	if !hasEvent(wkEvents, "strength_done") || !hasEvent(wkEvents, "off_day_workout_extra") {
+		t.Fatalf("expected strength_done and off_day_workout_extra, got %+v", wkEvents)
+	}
+	var extra EventCheck
+	for _, ev := range wkEvents {
+		if ev.KeySuffix == "off_day_workout_extra" {
+			extra = EventCheck{ev.XPDelta, ev.RCDelta, ev.STRDelta}
+		}
+	}
+	if extra.xp != 25 || extra.rc != 10 || extra.str != 2 {
+		t.Fatalf("unexpected workout extra bonus: %+v", extra)
+	}
+
+	// 4. Partial off day (meals skipped, workouts NOT skipped) -> suppresses meal penalties, keeps strength_missed
+	partialOff := DayData{
+		Date:               "2026-12-26",
+		MealsCount:         2,
+		ConsumedKcal:       3100,
+		ConsumedProteinG:   70,
+		PlannedSessionType: "strength",
+		OffDaySkipMeals:    true,
+		OffDaySkipWorkouts: false,
+	}
+	partialEvents := EvaluateDay(partialOff, targets, false)
+	if hasEvent(partialEvents, "kcal_over_high") || hasEvent(partialEvents, "protein_low") {
+		t.Fatalf("did not expect meal penalties on meals-off day, got %+v", partialEvents)
+	}
+	if !hasEvent(partialEvents, "strength_missed") {
+		t.Fatalf("expected strength_missed when only meals are skipped, got %+v", partialEvents)
+	}
+}
+
+type EventCheck struct{ xp, rc, str int }

@@ -167,6 +167,11 @@ func main() {
 			protected.PATCH("/settings/nutrition-plan", settingsHandler.UpdateNutritionPlan)
 			protected.POST("/settings/import-defaults", settingsHandler.ImportDefaults)
 
+			protected.GET("/off-days", settingsHandler.ListOffDays)
+			protected.PUT("/off-days/:date", settingsHandler.UpsertOffDay)
+			protected.POST("/off-days/bulk", settingsHandler.BulkUpsertOffDays)
+			protected.DELETE("/off-days/:date", settingsHandler.DeleteOffDay)
+
 			protected.GET("/integrations", settingsHandler.GetIntegrations)
 			protected.PUT("/integrations", settingsHandler.UpdateIntegrations)
 

@@ -34,6 +34,7 @@ import {
   startCorosOAuth,
   syncCoros,
 } from '../api/workouts';
+import { OffDaysManager } from '../components/OffDaysManager';
 import { useAuthStore } from '../store/authStore';
 import type { AIMode, HealthConnectTokenResponse, IntegrationsStatus, UserSettings } from '../types/api';
 import {
@@ -792,6 +793,8 @@ export function SettingsPage() {
             />
           </div>
         </div>
+
+        <OffDaysManager />
 
           <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-3">

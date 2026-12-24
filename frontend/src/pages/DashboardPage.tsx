@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   CalendarDays,
+  CalendarOff,
   Cloud,
   Coins,
   Database,
@@ -15,9 +16,11 @@ import {
   Plus,
   Trophy,
   Utensils,
+  X,
 } from 'lucide-react';
 import { fetchDashboard } from '../api/dashboard';
 import { fetchGamificationOverview } from '../api/gamification';
+import { deleteOffDay, upsertOffDay } from '../api/offDays';
 import { upsertDailyActivity } from '../api/workouts';
 import { DateNavigator } from '../components/DateNavigator';
 import { loadAvatarAppearance } from '../components/gamification/avatarEvolution';
@@ -79,9 +82,61 @@ export function DashboardPage() {
   const [restingHRInput, setRestingHRInput] = useState('');
   const [savingActivity, setSavingActivity] = useState(false);
 
+  // Off-day quick toggle
+  const [showOffDayForm, setShowOffDayForm] = useState(false);
+  const [offDayLabel, setOffDayLabel] = useState('');
+  const [offSkipMeals, setOffSkipMeals] = useState(true);
+  const [offSkipWorkouts, setOffSkipWorkouts] = useState(true);
+  const [savingOffDay, setSavingOffDay] = useState(false);
+
   const handleDateChange = (nextDate: string) => {
     setEditingActivity(false);
+    setShowOffDayForm(false);
     setSearchParams({ date: nextDate });
+  };
+
+  const handleSaveOffDay = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!offSkipMeals && !offSkipWorkouts) return;
+    setSavingOffDay(true);
+    setError(null);
+    try {
+      await upsertOffDay(selectedDate, {
+        label: offDayLabel.trim(),
+        skip_meals: offSkipMeals,
+        skip_workouts: offSkipWorkouts,
+      });
+      const [freshDash, freshRpg] = await Promise.all([
+        fetchDashboard(selectedDate),
+        fetchGamificationOverview().catch(() => null),
+      ]);
+      setData(freshDash);
+      if (freshRpg) setRpg(freshRpg);
+      setShowOffDayForm(false);
+      setOffDayLabel('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No s\'ha pogut marcar el dia lliure');
+    } finally {
+      setSavingOffDay(false);
+    }
+  };
+
+  const handleRemoveOffDay = async () => {
+    setSavingOffDay(true);
+    setError(null);
+    try {
+      await deleteOffDay(selectedDate);
+      const [freshDash, freshRpg] = await Promise.all([
+        fetchDashboard(selectedDate),
+        fetchGamificationOverview().catch(() => null),
+      ]);
+      setData(freshDash);
+      if (freshRpg) setRpg(freshRpg);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No s\'ha pogut treure el dia lliure');
+    } finally {
+      setSavingOffDay(false);
+    }
   };
 
   const openActivityEditor = () => {
@@ -217,6 +272,136 @@ export function DashboardPage() {
 
       <DateNavigator date={selectedDate} onChange={handleDateChange} />
 
+      {data && (
+        data.off_day ? (
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-amber-200">
+                  <CalendarOff className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                  {data.off_day.label ? `Dia lliure: ${data.off_day.label}` : 'Dia lliure (sense report)'}
+                </span>
+                {data.off_day.skip_meals && (
+                  <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                    Menjar opcional
+                  </span>
+                )}
+                {data.off_day.skip_workouts && (
+                  <span className="rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-semibold text-sky-200">
+                    Entreno opcional
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-amber-100/80">
+                Sense recordatoris ni penalitzacions. Si fas àpats o entrenes, compta com a extra (+XP / +RC)!
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <Link
+                to="/settings"
+                className="text-[11px] font-medium text-amber-200/90 hover:text-white"
+              >
+                Gestionar festius
+              </Link>
+              <button
+                type="button"
+                disabled={savingOffDay}
+                onClick={() => void handleRemoveOffDay()}
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-xl border border-amber-400/30 bg-slate-950/60 px-2.5 text-xs font-medium text-amber-200 hover:bg-slate-900 disabled:opacity-50"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Treure</span>
+              </button>
+            </div>
+          </section>
+        ) : showOffDayForm ? (
+          <form onSubmit={handleSaveOffDay} className="space-y-2.5 rounded-2xl border border-amber-500/30 bg-slate-900/80 p-3.5">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                <CalendarOff className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                Marcar {selectedDate} com a dia lliure
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowOffDayForm(false)}
+                aria-label="Tancar formulari de dia lliure"
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {['Nit de Nadal', 'Nadal', "Cap d'Any", 'Festiu'].map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => setOffDayLabel(chip)}
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+                    offDayLabel === chip
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+            <input
+              type="text"
+              maxLength={80}
+              value={offDayLabel}
+              onChange={(e) => setOffDayLabel(e.target.value)}
+              placeholder="Motiu opcional (ex: Nadal, aniversari...)"
+              className="min-h-[38px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs text-white placeholder:text-slate-500"
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-4 text-xs text-slate-200">
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={offSkipMeals}
+                    onChange={(e) => setOffSkipMeals(e.target.checked)}
+                    className="h-4 w-4 accent-amber-400"
+                  />
+                  <span>Menjar opcional</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={offSkipWorkouts}
+                    onChange={(e) => setOffSkipWorkouts(e.target.checked)}
+                    className="h-4 w-4 accent-amber-400"
+                  />
+                  <span>Entreno opcional</span>
+                </label>
+              </div>
+              <button
+                type="submit"
+                disabled={savingOffDay || (!offSkipMeals && !offSkipWorkouts)}
+                className="min-h-[34px] rounded-xl bg-amber-400 px-3.5 text-xs font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+              >
+                {savingOffDay ? 'Desant...' : 'Desar'}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                setOffSkipMeals(true);
+                setOffSkipWorkouts(true);
+                setShowOffDayForm(true);
+              }}
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/50 px-3 text-[11px] font-medium text-slate-400 transition hover:border-amber-500/40 hover:text-amber-200"
+            >
+              <CalendarOff className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Marcar aquest dia com a lliure</span>
+            </button>
+          </div>
+        )
+      )}
+
       {error && (
         <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
           {error}
@@ -255,14 +440,18 @@ export function DashboardPage() {
               <div className="space-y-1 text-right">
                 <span
                   className={`inline-block rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ${
-                    data.daily.remaining.kcal < 0
-                      ? 'bg-amber-500/15 text-amber-300'
-                      : 'bg-emerald-500/15 text-emerald-300'
+                    data.off_day?.skip_meals
+                      ? 'bg-amber-500/15 text-amber-200'
+                      : data.daily.remaining.kcal < 0
+                        ? 'bg-amber-500/15 text-amber-300'
+                        : 'bg-emerald-500/15 text-emerald-300'
                   }`}
                 >
-                  {data.daily.remaining.kcal < 0
-                    ? `+${Math.abs(data.daily.remaining.kcal)} kcal excés`
-                    : `${data.daily.remaining.kcal} kcal restants`}
+                  {data.off_day?.skip_meals
+                    ? 'Extra en dia lliure'
+                    : data.daily.remaining.kcal < 0
+                      ? `+${Math.abs(data.daily.remaining.kcal)} kcal excés`
+                      : `${data.daily.remaining.kcal} kcal restants`}
                 </span>
                 <div>
                   <Link

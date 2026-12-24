@@ -173,6 +173,12 @@ func (s *Service) GenerateMorningBriefing(
 	if gamificationSummary != nil {
 		snapshot["gamification"] = gamificationSummary
 	}
+	if yOff, yErr := s.settingsRepo.GetOffDay(ctx, userID, yesterdayDate); yErr == nil && yOff != nil {
+		snapshot["yesterday_off_day"] = yOff
+	}
+	if tOff, tErr := s.settingsRepo.GetOffDay(ctx, userID, todayDate); tErr == nil && tOff != nil {
+		snapshot["today_off_day"] = tOff
+	}
 
 	promptRaw, err := os.ReadFile(filepath.Join(s.assetsDir, "prompts", "morning_briefing.txt"))
 	if err != nil {

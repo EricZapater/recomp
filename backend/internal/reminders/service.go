@@ -329,6 +329,40 @@ func (s *Service) executeMorningBriefing(
 	return res, nil
 }
 
+// FilterDueReminderTypesForOffDay removes reminder types that are silenced on a user off day.
+func FilterDueReminderTypesForOffDay(due []string, skipMeals, skipWorkouts bool) []string {
+	if !skipMeals && !skipWorkouts {
+		return due
+	}
+	if skipMeals && skipWorkouts {
+		return nil
+	}
+	out := make([]string, 0, len(due))
+	for _, rType := range due {
+		if skipMeals && (rType == TypeMealLunch || rType == TypeMealDinner) {
+			continue
+		}
+		if skipWorkouts && (rType == TypeWorkout || rType == TypeNEATSteps) {
+			continue
+		}
+		out = append(out, rType)
+	}
+	return out
+}
+
+func (s *Service) getUserOffDay(ctx context.Context, userID, localDate string) (skipMeals, skipWorkouts bool) {
+	err := s.db.QueryRowContext(ctx, `
+		SELECT skip_meals, skip_workouts
+		FROM user_off_days
+		WHERE user_id = $1::uuid AND off_date = $2::date`,
+		userID, localDate,
+	).Scan(&skipMeals, &skipWorkouts)
+	if err != nil {
+		return false, false
+	}
+	return skipMeals, skipWorkouts
+}
+
 func (s *Service) processMorningBriefings(ctx context.Context, now time.Time) {
 	if s.chatSvc == nil || s.pushRepo == nil {
 		return
@@ -346,6 +380,9 @@ func (s *Service) processMorningBriefings(ctx context.Context, now time.Time) {
 		cfg := ParseReminderSchedule(u.ReminderConfig)
 
 		if !IsMorningBriefingDue(localNow, u.PausedUntil, cfg) {
+			continue
+		}
+		if skipMeals, skipWorkouts := s.getUserOffDay(ctx, u.UserID, localDate); skipMeals && skipWorkouts {
 			continue
 		}
 
@@ -429,6 +466,10 @@ func (s *Service) ProcessTick(ctx context.Context, now time.Time) {
 		cfg := ParseReminderSchedule(u.ReminderConfig)
 
 		dueTypes := DueReminderTypes(localNow, u.PausedUntil, cfg)
+		if len(dueTypes) > 0 {
+			skipMeals, skipWorkouts := s.getUserOffDay(ctx, u.UserID, localDate)
+			dueTypes = FilterDueReminderTypesForOffDay(dueTypes, skipMeals, skipWorkouts)
+		}
 		for _, rType := range dueTypes {
 			sentBefore, err := s.pushRepo.HasNotificationSent(ctx, u.UserID, rType, localDate)
 			if err != nil || sentBefore {

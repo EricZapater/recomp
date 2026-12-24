@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 )
 
 // XPRequiredForNextLevel returns the XP needed to advance from `level` to `level + 1`.
@@ -302,7 +303,7 @@ func EvaluateDay(day DayData, targets TargetsInput, isHybridBonus bool) []DayEve
 			INTDelta:    1,
 		})
 	}
-	if day.MealsCount == 0 && day.StrengthWorkouts == 0 && day.CardioWorkouts == 0 && !day.HasWeighIn && !day.IsFlexDay {
+	if day.MealsCount == 0 && day.StrengthWorkouts == 0 && day.CardioWorkouts == 0 && !day.HasWeighIn && !day.IsFlexDay && !day.IsOffDay() {
 		events = append(events, DayEvent{
 			KeySuffix:   "no_tracking",
 			Category:    "int",
@@ -312,8 +313,24 @@ func EvaluateDay(day DayData, targets TargetsInput, isHybridBonus bool) []DayEve
 		})
 	}
 
+	offLabelSuffix := ""
+	if strings.TrimSpace(day.OffDayLabel) != "" {
+		offLabelSuffix = fmt.Sprintf(" (%s)", strings.TrimSpace(day.OffDayLabel))
+	}
+
 	// --- VIT: Nutrition quality (only if meals were logged) ---
 	if day.MealsCount > 0 {
+		if day.OffDaySkipMeals {
+			events = append(events, DayEvent{
+				KeySuffix:   "off_day_meals_extra",
+				Category:    "int",
+				Title:       "Extra en dia lliure (àpats)",
+				Description: fmt.Sprintf("Has registrat %d àpat(s) tot i ser dia lliure%s.", day.MealsCount, offLabelSuffix),
+				XPDelta:     15,
+				RCDelta:     5,
+				INTDelta:    2,
+			})
+		}
 		kcalRatio := float64(day.ConsumedKcal) / float64(kcalTarget)
 		protRatio := day.ConsumedProteinG / float64(protTarget)
 		kcalInTarget := kcalRatio >= 0.90 && kcalRatio <= 1.10
@@ -330,7 +347,9 @@ func EvaluateDay(day DayData, targets TargetsInput, isHybridBonus bool) []DayEve
 				VITDelta:    4,
 			})
 		} else if kcalRatio > 1.30 {
-			if day.IsFlexDay {
+			if day.OffDaySkipMeals {
+				// Off day: no nutrition penalty
+			} else if day.IsFlexDay {
 				events = append(events, DayEvent{
 					KeySuffix:   "flex_protected",
 					Category:    "vit",
@@ -347,7 +366,9 @@ func EvaluateDay(day DayData, targets TargetsInput, isHybridBonus bool) []DayEve
 				})
 			}
 		} else if kcalRatio > 1.15 {
-			if day.IsFlexDay {
+			if day.OffDaySkipMeals {
+				// Off day: no nutrition penalty
+			} else if day.IsFlexDay {
 				events = append(events, DayEvent{
 					KeySuffix:   "flex_protected",
 					Category:    "vit",
@@ -363,7 +384,7 @@ func EvaluateDay(day DayData, targets TargetsInput, isHybridBonus bool) []DayEve
 					VITDelta:    -3,
 				})
 			}
-		} else if kcalRatio < 0.70 {
+		} else if kcalRatio < 0.70 && !day.OffDaySkipMeals {
 			events = append(events, DayEvent{
 				KeySuffix:   "kcal_too_low",
 				Category:    "vit",
@@ -383,7 +404,7 @@ func EvaluateDay(day DayData, targets TargetsInput, isHybridBonus bool) []DayEve
 				RCDelta:     5,
 				VITDelta:    3,
 			})
-		} else if protRatio < 0.70 && !day.IsFlexDay {
+		} else if protRatio < 0.70 && !day.IsFlexDay && !day.OffDaySkipMeals {
 			events = append(events, DayEvent{
 				KeySuffix:   "protein_low",
 				Category:    "vit",
@@ -428,7 +449,7 @@ func EvaluateDay(day DayData, targets TargetsInput, isHybridBonus bool) []DayEve
 				STRDelta:    3,
 			})
 		}
-	} else if day.PlannedSessionType == "strength" && !day.IsFlexDay {
+	} else if day.PlannedSessionType == "strength" && !day.IsFlexDay && !day.OffDaySkipWorkouts {
 		events = append(events, DayEvent{
 			KeySuffix:   "strength_missed",
 			Category:    "str",
@@ -461,7 +482,7 @@ func EvaluateDay(day DayData, targets TargetsInput, isHybridBonus bool) []DayEve
 					ENDDelta:    1,
 				})
 			}
-		} else if day.Steps < int(math.Round(float64(stepsTarget)*0.60)) && !day.IsFlexDay {
+		} else if day.Steps < int(math.Round(float64(stepsTarget)*0.60)) && !day.IsFlexDay && !day.OffDaySkipWorkouts {
 			events = append(events, DayEvent{
 				KeySuffix:   "steps_low",
 				Category:    "end",
@@ -482,13 +503,36 @@ func EvaluateDay(day DayData, targets TargetsInput, isHybridBonus bool) []DayEve
 			RCDelta:     10,
 			ENDDelta:    4,
 		})
-	} else if day.PlannedSessionType == "cardio" && !day.IsFlexDay {
+	} else if day.PlannedSessionType == "cardio" && !day.IsFlexDay && !day.OffDaySkipWorkouts {
 		events = append(events, DayEvent{
 			KeySuffix:   "cardio_missed",
 			Category:    "end",
 			Title:       "Cardio planificat pendent",
 			Description: "Tocava sessió de cardio segons la rutina.",
 			ENDDelta:    -2,
+		})
+	}
+
+	if day.OffDaySkipWorkouts && (day.StrengthWorkouts > 0 || day.CardioWorkouts > 0) {
+		cat := "end"
+		strBonus := 0
+		endBonus := 0
+		if day.StrengthWorkouts > 0 {
+			cat = "str"
+			strBonus = 2
+		}
+		if day.CardioWorkouts > 0 {
+			endBonus = 2
+		}
+		events = append(events, DayEvent{
+			KeySuffix:   "off_day_workout_extra",
+			Category:    cat,
+			Title:       "Extra en dia lliure (entrenament)",
+			Description: fmt.Sprintf("Entrenament completat en un dia lliure%s — puntuació extra!", offLabelSuffix),
+			XPDelta:     25,
+			RCDelta:     10,
+			STRDelta:    strBonus,
+			ENDDelta:    endBonus,
 		})
 	}
 
@@ -517,7 +561,7 @@ func EvaluateDay(day DayData, targets TargetsInput, isHybridBonus bool) []DayEve
 					RECDelta:    1,
 				})
 			}
-		} else if sm < 300 {
+		} else if sm < 300 && !day.IsOffDay() {
 			events = append(events, DayEvent{
 				KeySuffix:   "sleep_very_low",
 				Category:    "rec",
@@ -525,7 +569,7 @@ func EvaluateDay(day DayData, targets TargetsInput, isHybridBonus bool) []DayEve
 				Description: fmt.Sprintf("%dh %02dm registrats.", hrs, mins),
 				RECDelta:    -4,
 			})
-		} else if sm < 360 {
+		} else if sm < 360 && !day.IsOffDay() {
 			events = append(events, DayEvent{
 				KeySuffix:   "sleep_low",
 				Category:    "rec",
@@ -570,6 +614,19 @@ func EvaluateDay(day DayData, targets TargetsInput, isHybridBonus bool) []DayEve
 				XPDelta:     bonusXP,
 			})
 		}
+	}
+
+	if day.IsOffDay() && len(events) == 0 {
+		title := "Dia lliure"
+		if strings.TrimSpace(day.OffDayLabel) != "" {
+			title = "Dia lliure: " + strings.TrimSpace(day.OffDayLabel)
+		}
+		events = append(events, DayEvent{
+			KeySuffix:   "off_day_rest",
+			Category:    "system",
+			Title:       title,
+			Description: "Sense obligació de report ni penalitzacions. Tot el que facis compta com a extra.",
+		})
 	}
 
 	return events

@@ -131,3 +131,35 @@ func TestIsMorningBriefingDue(t *testing.T) {
 		t.Fatalf("did not expect morning briefing due when disabled")
 	}
 }
+
+func TestFilterDueReminderTypesForOffDay(t *testing.T) {
+	all := []string{TypeWeighIn, TypeProgressPhotos, TypeWorkout, TypeMealLunch, TypeNEATSteps, TypeMealDinner}
+
+	// Normal day keeps everything
+	if got := FilterDueReminderTypesForOffDay(all, false, false); !reflect.DeepEqual(got, all) {
+		t.Fatalf("normal day: got %v, want %v", got, all)
+	}
+
+	// Full off day silences everything
+	if got := FilterDueReminderTypesForOffDay(all, true, true); len(got) != 0 {
+		t.Fatalf("full off day: got %v, want empty", got)
+	}
+
+	// Meals-only off day drops lunch & dinner
+	gotMeals := FilterDueReminderTypesForOffDay(all, true, false)
+	if hasType(gotMeals, TypeMealLunch) || hasType(gotMeals, TypeMealDinner) {
+		t.Fatalf("meals-only off day should drop meal reminders: %v", gotMeals)
+	}
+	if !hasType(gotMeals, TypeWorkout) || !hasType(gotMeals, TypeNEATSteps) {
+		t.Fatalf("meals-only off day should keep workout/NEAT reminders: %v", gotMeals)
+	}
+
+	// Workouts-only off day drops workout & NEAT
+	gotWk := FilterDueReminderTypesForOffDay(all, false, true)
+	if hasType(gotWk, TypeWorkout) || hasType(gotWk, TypeNEATSteps) {
+		t.Fatalf("workouts-only off day should drop workout/NEAT reminders: %v", gotWk)
+	}
+	if !hasType(gotWk, TypeMealLunch) || !hasType(gotWk, TypeMealDinner) {
+		t.Fatalf("workouts-only off day should keep meal reminders: %v", gotWk)
+	}
+}
