@@ -52,12 +52,12 @@ func (m *mockConsensusReader) DeleteByID(_ context.Context, userID string, id in
 }
 
 func TestIsValidConsensusTaskType(t *testing.T) {
-	for _, valid := range []string{"meal", "body", "nutrition_plan"} {
+	for _, valid := range []string{"meal", "body", "nutrition_plan", "coach"} {
 		if !IsValidConsensusTaskType(valid) {
 			t.Fatalf("expected %q to be valid", valid)
 		}
 	}
-	for _, invalid := range []string{"", "workout", "coach", "MEAL"} {
+	for _, invalid := range []string{"", "workout", "MEAL"} {
 		if IsValidConsensusTaskType(invalid) {
 			t.Fatalf("expected %q to be invalid", invalid)
 		}

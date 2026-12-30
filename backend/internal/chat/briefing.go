@@ -22,9 +22,10 @@ type MorningBriefingResult struct {
 	Messages   []*ChatMessage `json:"messages"`
 	SyncNotes  []string       `json:"sync_notes"`
 	Errors     []string       `json:"errors,omitempty"`
-	PushSent   int            `json:"push_sent,omitempty"`
-	PushFailed int            `json:"push_failed,omitempty"`
-	PushError  string         `json:"push_error,omitempty"`
+	PushSent       int            `json:"push_sent,omitempty"`
+	PushFailed     int            `json:"push_failed,omitempty"`
+	PushError      string         `json:"push_error,omitempty"`
+	ConsensusLogID *int64         `json:"consensus_log_id,omitempty"`
 }
 
 // GenerateMorningBriefing builds yesterday's snapshot + global goals + today's plan,
@@ -122,6 +123,7 @@ func (s *Service) GenerateMorningBriefing(
 			yesterdayWorkouts = append(yesterdayWorkouts, map[string]any{
 				"started_at":       w.StartedAt.In(loc).Format(time.RFC3339),
 				"source":           w.Source,
+				"category":         w.Category,
 				"activity_type":    w.ActivityType,
 				"title":            w.Title,
 				"duration_minutes": w.DurationMinutes,
@@ -189,7 +191,7 @@ func (s *Service) GenerateMorningBriefing(
 	if err != nil {
 		return nil, fmt.Errorf("error serialitzant resum matinal: %w", err)
 	}
-	userPrompt := "Genera el resum matinal d'avui a partir d'aquestes dades reals (JSON):\n\n" + string(snapshotBytes)
+	userPrompt := "Redacta un únic missatge unificat del Coach interpretant què ha anat bé, què ha anat malament i com enfocar-nos avui a partir d'aquestes dades reals (JSON):\n\n" + string(snapshotBytes)
 
 	generateOne := func(provider string) (string, error) {
 		if provider == ai.ProviderCloudflare {
@@ -224,50 +226,98 @@ func (s *Service) GenerateMorningBriefing(
 		return strings.TrimSpace(res.FullText), nil
 	}
 
-	texts := make([]string, len(providers))
-	errs := make([]error, len(providers))
+	// Always emit a single unified Coach message.
+	// In dual mode with 2 providers configured, run both drafts in parallel and let them debate.
+	debateStart := time.Now()
+	var replies []struct {
+		provider string
+		text     string
+	}
+	var providerErrs []string
+	var consensusLogID *int64
 
-	if aiMode == ai.ModeFallback && len(providers) > 1 {
-		txt, callErr := generateOne(providers[0])
-		if callErr == nil && txt != "" {
-			texts[0] = txt
-		} else {
-			errs[0] = callErr
-			txt2, callErr2 := generateOne(providers[1])
-			texts[1] = txt2
-			errs[1] = callErr2
-		}
-	} else if len(providers) > 1 {
+	if aiMode == ai.ModeDual && len(providers) > 1 {
+		drafts := make([]coachInitialDraft, len(providers))
 		var wg sync.WaitGroup
 		for i, p := range providers {
 			wg.Add(1)
 			go func(idx int, prov string) {
 				defer wg.Done()
-				texts[idx], errs[idx] = generateOne(prov)
+				txt, callErr := generateOne(prov)
+				errStr := ""
+				if callErr != nil {
+					errStr = callErr.Error()
+				}
+				drafts[idx] = coachInitialDraft{
+					Provider: prov,
+					Model:    s.aiRouter.ModelFor(prov, "coach"),
+					Text:     strings.TrimSpace(txt),
+					Error:    errStr,
+				}
 			}(i, p)
 		}
 		wg.Wait()
-	} else {
-		texts[0], errs[0] = generateOne(providers[0])
-	}
 
-	type providerReply struct {
-		provider string
-		text     string
-	}
-	var replies []providerReply
-	var providerErrs []string
-
-	for i, prov := range providers {
-		if errs[i] != nil {
-			providerErrs = append(providerErrs, fmt.Sprintf("%s: %v", ai.ProviderLabel(prov), errs[i]))
-			continue
+		for _, d := range drafts {
+			if d.Error != "" {
+				providerErrs = append(providerErrs, fmt.Sprintf("%s: %s", ai.ProviderLabel(d.Provider), d.Error))
+			}
 		}
-		if strings.TrimSpace(texts[i]) != "" {
-			replies = append(replies, providerReply{
-				provider: prov,
-				text:     strings.TrimSpace(texts[i]),
+
+		finalText, finalProvider, summary := runCoachDebate(
+			ctx, s.aiRouter, s.assetsDir, userCfg,
+			fmt.Sprintf("Resum matinal · %02d/%02d", localNow.Day(), int(localNow.Month())),
+			string(snapshotBytes),
+			drafts,
+			maxCoachBriefingIterations,
+		)
+		if strings.TrimSpace(finalText) != "" {
+			if finalProvider == "" {
+				finalProvider = ProviderConsensus
+			}
+			replies = append(replies, struct {
+				provider string
+				text     string
+			}{
+				provider: finalProvider,
+				text:     strings.TrimSpace(finalText),
 			})
+			if s.consensusLogs != nil && len(summary.Providers) >= 2 {
+				if id, recErr := s.consensusLogs.Record(ctx, ai.ConsensusLogEntry{
+					UserID:        userID,
+					TaskType:      ai.ConsensusTaskCoach,
+					AIMode:        aiMode,
+					Providers:     summary.Providers,
+					Iterations:    summary.Iterations,
+					MaxIterations: summary.MaxIterations,
+					Agreed:        summary.Agreed,
+					InputSummary:  fmt.Sprintf("Resum matinal · %02d/%02d", localNow.Day(), int(localNow.Month())),
+					ResultSummary: fmt.Sprintf("Anàlisi consensuada (%d/%d rondes)", summary.Iterations, summary.MaxIterations),
+					Rounds:        summary.Rounds,
+					FinalResult:   map[string]any{"final_message": finalText, "provider": finalProvider},
+					DurationMS:    int(time.Since(debateStart).Milliseconds()),
+				}); recErr == nil && id > 0 {
+					consensusLogID = &id
+				}
+			}
+		}
+	} else {
+		for _, prov := range providers {
+			txt, callErr := generateOne(prov)
+			if callErr != nil {
+				providerErrs = append(providerErrs, fmt.Sprintf("%s: %v", ai.ProviderLabel(prov), callErr))
+				continue
+			}
+			if trimmed := strings.TrimSpace(txt); trimmed != "" {
+				replies = append(replies, struct {
+					provider string
+					text     string
+				}{
+					provider: prov,
+					text:     trimmed,
+				})
+				break
+			}
 		}
 	}
 
@@ -295,9 +345,10 @@ func (s *Service) GenerateMorningBriefing(
 	_ = s.repo.TouchSession(ctx, userID, session.ID)
 
 	return &MorningBriefingResult{
-		Session:   session,
-		Messages:  savedMsgs,
-		SyncNotes: syncNotes,
-		Errors:    providerErrs,
+		Session:        session,
+		Messages:       savedMsgs,
+		SyncNotes:      syncNotes,
+		Errors:         providerErrs,
+		ConsensusLogID: consensusLogID,
 	}, nil
 }

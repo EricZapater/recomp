@@ -2,6 +2,7 @@ package gamification
 
 import (
 	"testing"
+	"time"
 )
 
 func TestComputeDailyAP(t *testing.T) {
@@ -153,5 +154,18 @@ func TestBuildDeterministicFallbackTurnAllChaptersAndScenes(t *testing.T) {
 				t.Fatalf("expected option A unlocked and D locked at 4 PA for ch=%d sc=%d", ch, sc)
 			}
 		}
+	}
+}
+
+func TestIsRPGTurnPrepDue(t *testing.T) {
+	loc := time.UTC
+	if IsRPGTurnPrepDue(time.Date(2026, 12, 31, 3, 59, 0, 0, loc)) {
+		t.Fatal("expected 03:59 not to be due for nightly RPG prep")
+	}
+	if !IsRPGTurnPrepDue(time.Date(2026, 12, 31, 4, 0, 0, 0, loc)) {
+		t.Fatal("expected 04:00 to be due for nightly RPG prep")
+	}
+	if !IsRPGTurnPrepDue(time.Date(2026, 12, 31, 9, 30, 0, 0, loc)) {
+		t.Fatal("expected 09:30 to be due for nightly RPG prep")
 	}
 }

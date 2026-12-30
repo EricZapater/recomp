@@ -55,6 +55,8 @@ func ProviderLabel(provider string) string {
 		return "Gemini"
 	case ProviderCloudflare:
 		return "Cloudflare AI"
+	case "consensus":
+		return "Consens IA"
 	default:
 		return provider
 	}

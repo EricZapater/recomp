@@ -36,8 +36,7 @@
     },
     "options": {
       "type": "array",
-      "minItems": 4,
-      "maxItems": 4,
+      "description": "Exactament 4 opcions escalonades amb id A, B, C i D.",
       "items": {
         "type": "object",
         "required": [
@@ -70,8 +69,7 @@
           },
           "cost_ap": {
             "type": "integer",
-            "minimum": 1,
-            "maximum": 8
+            "description": "Cost en PA: A=1, B=2 o 3, C=4 o 5, D=6."
           },
           "stat": {
             "type": "string",
@@ -79,8 +77,7 @@
           },
           "difficulty": {
             "type": "integer",
-            "minimum": 9,
-            "maximum": 17
+            "description": "Dificultat d20 entre 9 i 17."
           },
           "risk": {
             "type": "string",

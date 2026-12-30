@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"recomp/backend/internal/ai"
 	"recomp/backend/internal/gemini"
@@ -22,11 +23,12 @@ type StreamEmitter func(eventName string, data any) error
 
 // Service orchestrates Coach sessions, prompts, tool calling loops, and multi-provider streaming.
 type Service struct {
-	repo         *Repository
-	settingsRepo *settings.Repository
-	toolExec     *ToolExecutor
-	aiRouter     *ai.Router
-	assetsDir    string
+	repo          *Repository
+	settingsRepo  *settings.Repository
+	toolExec      *ToolExecutor
+	aiRouter      *ai.Router
+	consensusLogs ai.ConsensusLogRecorder
+	assetsDir     string
 }
 
 // NewService creates a chat Service.
@@ -44,6 +46,11 @@ func NewService(
 		aiRouter:     aiRouter,
 		assetsDir:    assetsDir,
 	}
+}
+
+// ConfigureConsensusLogs attaches persistent storage for Coach AI debate transcripts.
+func (s *Service) ConfigureConsensusLogs(store ai.ConsensusLogRecorder) {
+	s.consensusLogs = store
 }
 
 func (s *Service) ListSessions(ctx context.Context, userID string) ([]ChatSession, error) {
@@ -99,7 +106,7 @@ func buildProviderHistory(history []ChatMessage, provider string) []ChatMessage 
 			filtered = append(filtered, m)
 			continue
 		}
-		if m.Role == "assistant" && (m.Provider == "" || m.Provider == provider) {
+		if m.Role == "assistant" && (m.Provider == "" || m.Provider == ProviderConsensus || m.Provider == provider) {
 			filtered = append(filtered, m)
 		}
 	}
@@ -268,33 +275,198 @@ func (s *Service) StreamMessage(
 			}
 			savedMsgs = append(savedMsgs, msg2)
 		}
-	} else if len(providers) > 1 {
-		// Dual mode: execute both AI providers concurrently
-		results := make([]*ChatMessage, len(providers))
-		errs := make([]error, len(providers))
+	} else if cleanTarget == "" && aiMode == ai.ModeDual && len(providers) > 1 {
+		// Dual Coach debate mode: gather independent tool-assisted drafts, debate, and emit ONE unified answer.
+		debateStart := time.Now()
+		var emitMu sync.Mutex
+		safeEmit := func(eventName string, data any) error {
+			emitMu.Lock()
+			defer emitMu.Unlock()
+			return emit(eventName, data)
+		}
+
+		consensusLabel := ai.ProviderLabel(ProviderConsensus)
+		_ = safeEmit("provider_start", map[string]any{
+			"provider":       ProviderConsensus,
+			"provider_label": consensusLabel,
+		})
+		_ = safeEmit("tool_start", map[string]any{
+			"provider":       ProviderConsensus,
+			"provider_label": consensusLabel,
+			"name":           "coach_drafts",
+			"label":          "Consultant dades i elaborant propostes (Gemini + Cloudflare)...",
+		})
+
+		type draftResult struct {
+			provider string
+			text     string
+			tools    []ToolCallSummary
+			err      error
+		}
+		drafts := make([]draftResult, len(providers))
 		var wg sync.WaitGroup
 		for i, p := range providers {
 			wg.Add(1)
 			go func(idx int, prov string) {
 				defer wg.Done()
-				msg, _, rErr := runOneProvider(prov, true)
-				results[idx] = msg
-				errs[idx] = rErr
+				silentEmit := func(eventName string, data any) error {
+					// Forward only tool_end so the user sees real tool usage without competing text deltas.
+					if eventName == "tool_end" {
+						if m, ok := data.(map[string]any); ok {
+							copied := make(map[string]any, len(m)+2)
+							for k, v := range m {
+								copied[k] = v
+							}
+							copied["provider"] = ProviderConsensus
+							copied["provider_label"] = consensusLabel
+							return safeEmit(eventName, copied)
+						}
+					}
+					return nil
+				}
+				providerHist := buildProviderHistory(history, prov)
+				var text string
+				var toolsUsed []ToolCallSummary
+				var rErr error
+				if prov == ai.ProviderCloudflare {
+					text, toolsUsed, _, rErr = s.runCloudflareCoach(ctx, userID, prov, systemPrompt, tools, providerHist, silentEmit)
+				} else {
+					text, toolsUsed, _, rErr = s.runGeminiCoach(ctx, userID, prov, systemPrompt, tools, providerHist, silentEmit)
+				}
+				drafts[idx] = draftResult{
+					provider: prov,
+					text:     strings.TrimSpace(text),
+					tools:    toolsUsed,
+					err:      rErr,
+				}
 			}(i, p)
 		}
 		wg.Wait()
 
+		_ = safeEmit("tool_end", map[string]any{
+			"provider":       ProviderConsensus,
+			"provider_label": consensusLabel,
+			"name":           "coach_drafts",
+			"label":          "Propostes inicials rebudes",
+			"ok":             true,
+		})
+
+		initial := make([]coachInitialDraft, 0, len(drafts))
+		combinedTools := make([]ToolCallSummary, 0)
+		seenTool := make(map[string]bool)
 		var errMsgs []string
-		for i, msg := range results {
-			if msg != nil {
-				savedMsgs = append(savedMsgs, msg)
-			} else if errs[i] != nil {
-				errMsgs = append(errMsgs, fmt.Sprintf("%s: %v", ai.ProviderLabel(providers[i]), errs[i]))
+		for _, d := range drafts {
+			errStr := ""
+			if d.err != nil {
+				errStr = d.err.Error()
+				errMsgs = append(errMsgs, fmt.Sprintf("%s: %v", ai.ProviderLabel(d.provider), d.err))
+			}
+			initial = append(initial, coachInitialDraft{
+				Provider: d.provider,
+				Model:    s.aiRouter.ModelFor(d.provider, "coach"),
+				Text:     d.text,
+				Error:    errStr,
+			})
+			for _, tc := range d.tools {
+				if !seenTool[tc.Name] {
+					seenTool[tc.Name] = true
+					combinedTools = append(combinedTools, tc)
+				}
 			}
 		}
-		if len(savedMsgs) == 0 {
-			return fmt.Errorf("%s", strings.Join(errMsgs, " | "))
+
+		validCount := 0
+		for _, d := range initial {
+			if d.Error == "" && d.Text != "" {
+				validCount++
+			}
 		}
+		if validCount == 0 {
+			errText := strings.Join(errMsgs, " | ")
+			_ = safeEmit("provider_error", map[string]any{
+				"provider":       ProviderConsensus,
+				"provider_label": consensusLabel,
+				"error":          errText,
+			})
+			return fmt.Errorf("%s", errText)
+		}
+
+		var finalContent, finalProvider string
+		var summary CoachConsensusSummary
+		if validCount >= 2 {
+			_ = safeEmit("tool_start", map[string]any{
+				"provider":       ProviderConsensus,
+				"provider_label": consensusLabel,
+				"name":           "coach_consensus",
+				"label":          "Debatent i consensuant la resposta del Coach...",
+			})
+			contextBlock := fmt.Sprintf("Pregunta de l'usuari: %s", cleanContent)
+			finalContent, finalProvider, summary = runCoachDebate(
+				ctx, s.aiRouter, s.assetsDir, userCfg,
+				"Xat Coach", contextBlock, initial, maxCoachChatIterations,
+			)
+			_ = safeEmit("tool_end", map[string]any{
+				"provider":       ProviderConsensus,
+				"provider_label": consensusLabel,
+				"name":           "coach_consensus",
+				"label":          fmt.Sprintf("Consens completat (%d/%d rondes)", summary.Iterations, summary.MaxIterations),
+				"ok":             true,
+			})
+		} else {
+			finalContent, finalProvider, summary = runCoachDebate(
+				ctx, s.aiRouter, s.assetsDir, userCfg,
+				"Xat Coach", cleanContent, initial, 1,
+			)
+		}
+
+		if strings.TrimSpace(finalContent) == "" {
+			finalContent = "No he pogut generar una resposta completa en aquest torn."
+		}
+		if finalProvider == "" {
+			finalProvider = ProviderConsensus
+		}
+
+		if s.consensusLogs != nil && len(summary.Providers) >= 2 {
+			_, _ = s.consensusLogs.Record(ctx, ai.ConsensusLogEntry{
+				UserID:        userID,
+				TaskType:      ai.ConsensusTaskCoach,
+				AIMode:        aiMode,
+				Providers:     summary.Providers,
+				Iterations:    summary.Iterations,
+				MaxIterations: summary.MaxIterations,
+				Agreed:        summary.Agreed,
+				InputSummary:  summarizeTitle(cleanContent),
+				ResultSummary: fmt.Sprintf("Resposta consensuada (%d/%d rondes)", summary.Iterations, summary.MaxIterations),
+				Rounds:        summary.Rounds,
+				FinalResult:   map[string]any{"final_message": finalContent, "provider": finalProvider},
+				DurationMS:    int(time.Since(debateStart).Milliseconds()),
+			})
+		}
+
+		_ = safeEmit("delta", map[string]any{
+			"provider":       ProviderConsensus,
+			"provider_label": consensusLabel,
+			"text":           finalContent,
+		})
+
+		savedMsg, saveErr := s.repo.InsertMessage(ctx, sessionID, userID, "assistant", finalProvider, finalContent, combinedTools)
+		if saveErr != nil {
+			_ = safeEmit("provider_error", map[string]any{
+				"provider":       ProviderConsensus,
+				"provider_label": consensusLabel,
+				"error":          saveErr.Error(),
+			})
+			return saveErr
+		}
+		_ = s.repo.TouchSession(ctx, userID, sessionID)
+
+		_ = safeEmit("provider_done", map[string]any{
+			"provider":       ProviderConsensus,
+			"provider_label": consensusLabel,
+			"message":        savedMsg,
+			"session_title":  sessionTitle,
+		})
+		savedMsgs = append(savedMsgs, savedMsg)
 	} else {
 		msg, _, rErr := runOneProvider(providers[0], true)
 		if rErr != nil {

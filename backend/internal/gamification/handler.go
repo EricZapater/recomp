@@ -2,6 +2,7 @@ package gamification
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 
@@ -160,6 +161,7 @@ func (h *Handler) GetRPGState(c *gin.Context) {
 	userID := c.GetString("user_id")
 	res, err := h.service.GetRPGState(c.Request.Context(), userID)
 	if err != nil {
+		log.Printf("rpg: GetRPGState error user_id=%s err=%v", userID, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "No s'ha pogut carregar l'aventura RPG"})
 		return
 	}
@@ -183,6 +185,7 @@ func (h *Handler) PlayRPGTurn(c *gin.Context) {
 		return
 	}
 	if err != nil {
+		log.Printf("rpg: PlayRPGTurn error user_id=%s option=%s err=%v", userID, in.OptionID, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "No s'ha pogut resoldre el torn"})
 		return
 	}
@@ -202,6 +205,7 @@ func (h *Handler) UpdateRPGHero(c *gin.Context) {
 		return
 	}
 	if err != nil {
+		log.Printf("rpg: UpdateRPGHero error user_id=%s err=%v", userID, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "No s'ha pogut actualitzar l'heroi"})
 		return
 	}

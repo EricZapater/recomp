@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -13,11 +14,17 @@ import (
 	"recomp/backend/internal/settings"
 )
 
+// IntegrationSyncer syncs configured workout/wearable providers before generating RPG turns.
+type IntegrationSyncer interface {
+	SyncConfiguredIntegrations(ctx context.Context, userID string, days int) []string
+}
+
 // Service orchestrates daily RPG settlement, turn-based campaign, weekly missions, trophies, flex shields, and rewards shop.
 type Service struct {
 	repo         *Repository
 	settingsRepo *settings.Repository
 	aiRouter     *ai.Router
+	syncer       IntegrationSyncer
 	assetsDir    string
 }
 
@@ -33,6 +40,23 @@ func NewService(db *sql.DB, settingsRepo *settings.Repository) *Service {
 func (s *Service) ConfigureAI(router *ai.Router, assetsDir string) {
 	s.aiRouter = router
 	s.assetsDir = assetsDir
+}
+
+// ConfigureSyncer attaches an integration syncer executed before creating a new daily RPG turn.
+func (s *Service) ConfigureSyncer(syncer IntegrationSyncer) {
+	s.syncer = syncer
+}
+
+func (s *Service) syncBeforeRPGTurn(ctx context.Context, userID string, timeout time.Duration) {
+	if s.syncer == nil {
+		return
+	}
+	syncCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	notes := s.syncer.SyncConfiguredIntegrations(syncCtx, userID, 3)
+	if len(notes) > 0 {
+		log.Printf("rpg_sync: user_id=%s notes=%s", userID, strings.Join(notes, " | "))
+	}
 }
 
 func applyStatDeltas(p *Profile, xp, rc, strD, endD, vitD, recD, intD int) {
@@ -821,57 +845,125 @@ func (s *Service) loadRPGContextDates(ctx context.Context, userID string) (*sett
 	return cfg, loc, todayStart.Format("2006-01-02"), yestStart.Format("2006-01-02"), yestStart, todayStart, nil
 }
 
-// GetRPGState returns the user's current turn-based RPG campaign state, generating today's turn once if needed.
-func (s *Service) GetRPGState(ctx context.Context, userID string) (*RPGStateResponse, error) {
+func (s *Service) ensureTodayRPGTurn(
+	ctx context.Context,
+	userID string,
+	overview *OverviewResponse,
+	cfg *settings.UserSettings,
+	loc *time.Location,
+	todayStr, yestStr string,
+	yestStart, yestEnd time.Time,
+	aiTimeout time.Duration,
+) (*RPGCampaign, *RPGTurn, bool, error) {
+	defaultName := s.repo.GetUserDisplayName(ctx, userID)
+	campaign, err := s.repo.EnsureRPGCampaign(ctx, userID, defaultName)
+	if err != nil {
+		return nil, nil, false, err
+	}
+
+	todayTurn, err := s.repo.GetRPGTurnByDate(ctx, userID, todayStr)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if todayTurn != nil {
+		return campaign, todayTurn, false, nil
+	}
+
+	yestData, loadErr := s.repo.LoadDayData(ctx, userID, yestStr, cfg.Timezone, loc, yestStart, yestEnd, cfg.RemindersPausedUntil)
+	if loadErr != nil {
+		return nil, nil, false, loadErr
+	}
+	targets := TargetsInput{
+		KcalTarget:             cfg.KcalTarget,
+		ProteinGTarget:         cfg.ProteinGTarget,
+		StepsTarget:            cfg.StepsTarget,
+		StrengthSessionsTarget: cfg.StrengthSessionsTarget,
+		CardioSessionsTarget:   cfg.CardioSessionsTarget,
+	}
+	ap, breakdown, restHeal := ComputeDailyAP(yestData, targets)
+	if restHeal > 0 && campaign.HP < campaign.MaxHP {
+		campaign.HP += restHeal
+		if campaign.HP > campaign.MaxHP {
+			campaign.HP = campaign.MaxHP
+		}
+		_ = s.repo.SaveRPGCampaign(ctx, campaign)
+	}
+
+	recentForAI, _ := s.repo.ListRecentRPGTurns(ctx, userID, 4, true)
+	generated := GenerateTurnWithAI(
+		ctx, s.aiRouter, s.assetsDir, campaign, overview.Profile,
+		recentForAI, yestData, ap, breakdown, todayStr, yestStr, aiTimeout,
+	)
+	todayTurn, err = s.repo.InsertRPGTurn(ctx, &generated)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	return campaign, todayTurn, true, nil
+}
+
+// PrepareRPGTurnIfMissing pre-generates today's RPG turn during the nightly 04:00 job.
+// If today's turn already exists, it returns (false, nil) with zero AI calls.
+func (s *Service) PrepareRPGTurnIfMissing(ctx context.Context, userID string, localNow time.Time) (bool, error) {
+	todayStart := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, localNow.Location())
+	yestStart := todayStart.AddDate(0, 0, -1)
+	todayStr := todayStart.Format("2006-01-02")
+	yestStr := yestStart.Format("2006-01-02")
+
+	existing, err := s.repo.GetRPGTurnByDate(ctx, userID, todayStr)
+	if err != nil {
+		return false, err
+	}
+	if existing != nil {
+		return false, nil
+	}
+
+	s.syncBeforeRPGTurn(ctx, userID, 45*time.Second)
+
 	overview, err := s.GetOverview(ctx, userID)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
+	cfg, err := s.settingsRepo.GetSettings(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	loc, locErr := time.LoadLocation(cfg.Timezone)
+	if locErr != nil {
+		loc = localNow.Location()
+		if loc == nil {
+			loc = time.UTC
+		}
+		cfg.Timezone = loc.String()
+	}
+
+	_, _, created, err := s.ensureTodayRPGTurn(
+		ctx, userID, overview, cfg, loc, todayStr, yestStr, yestStart, todayStart, 45*time.Second,
+	)
+	return created, err
+}
+
+// GetRPGState returns the user's current turn-based RPG campaign state, generating today's turn on demand if nightly prep didn't run.
+func (s *Service) GetRPGState(ctx context.Context, userID string) (*RPGStateResponse, error) {
 	cfg, loc, todayStr, yestStr, yestStart, yestEnd, err := s.loadRPGContextDates(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
 
-	defaultName := s.repo.GetUserDisplayName(ctx, userID)
-	campaign, err := s.repo.EnsureRPGCampaign(ctx, userID, defaultName)
+	// Only sync integrations when today's turn has not been generated yet (keeps normal loads instant).
+	if existing, checkErr := s.repo.GetRPGTurnByDate(ctx, userID, todayStr); checkErr == nil && existing == nil {
+		s.syncBeforeRPGTurn(ctx, userID, 15*time.Second)
+	}
+
+	overview, err := s.GetOverview(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
 
-	todayTurn, err := s.repo.GetRPGTurnByDate(ctx, userID, todayStr)
+	campaign, todayTurn, _, err := s.ensureTodayRPGTurn(
+		ctx, userID, overview, cfg, loc, todayStr, yestStr, yestStart, yestEnd, 18*time.Second,
+	)
 	if err != nil {
 		return nil, err
-	}
-	if todayTurn == nil {
-		yestData, loadErr := s.repo.LoadDayData(ctx, userID, yestStr, cfg.Timezone, loc, yestStart, yestEnd, cfg.RemindersPausedUntil)
-		if loadErr != nil {
-			return nil, loadErr
-		}
-		targets := TargetsInput{
-			KcalTarget:             cfg.KcalTarget,
-			ProteinGTarget:         cfg.ProteinGTarget,
-			StepsTarget:            cfg.StepsTarget,
-			StrengthSessionsTarget: cfg.StrengthSessionsTarget,
-			CardioSessionsTarget:   cfg.CardioSessionsTarget,
-		}
-		ap, breakdown, restHeal := ComputeDailyAP(yestData, targets)
-		if restHeal > 0 && campaign.HP < campaign.MaxHP {
-			campaign.HP += restHeal
-			if campaign.HP > campaign.MaxHP {
-				campaign.HP = campaign.MaxHP
-			}
-			_ = s.repo.SaveRPGCampaign(ctx, campaign)
-		}
-
-		recentForAI, _ := s.repo.ListRecentRPGTurns(ctx, userID, 4, true)
-		generated := GenerateTurnWithAI(
-			ctx, s.aiRouter, s.assetsDir, campaign, overview.Profile,
-			recentForAI, yestData, ap, breakdown, todayStr, yestStr,
-		)
-		todayTurn, err = s.repo.InsertRPGTurn(ctx, &generated)
-		if err != nil {
-			return nil, err
-		}
 	}
 
 	EnrichTurnOptions(todayTurn, overview.Profile, campaign)

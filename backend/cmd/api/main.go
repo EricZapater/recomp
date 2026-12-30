@@ -101,6 +101,7 @@ func main() {
 	chatRepo := chat.NewRepository(conn)
 	chatToolExec := chat.NewToolExecutor(conn, settingsRepo, dashboardService, nutritionService, workoutsService, bodyRepo)
 	chatService := chat.NewService(chatRepo, settingsRepo, chatToolExec, aiRouter, cfg.AssetsDir)
+	chatService.ConfigureConsensusLogs(consensusLogStore)
 	chatHandler := chat.NewHandler(chatService)
 
 	mediaHandler := media.NewHandler(st)
@@ -113,6 +114,7 @@ func main() {
 	pushHandler := webpush.NewHandler(pushSvc, pushRepo)
 	gamificationService := gamification.NewService(conn, settingsRepo)
 	gamificationService.ConfigureAI(aiRouter, cfg.AssetsDir)
+	gamificationService.ConfigureSyncer(workoutsService)
 	gamificationHandler := gamification.NewHandler(gamificationService)
 	remindersSvc := reminders.NewService(conn, pushSvc, pushRepo)
 	remindersSvc.ConfigureMorningBriefing(workoutsService, chatService, gamificationService)
@@ -123,6 +125,7 @@ func main() {
 	workouts.StartSyncScheduler(schedCtx, workoutsService)
 	reminders.StartScheduler(schedCtx, remindersSvc)
 	nutritionService.StartAnalysisWorker(schedCtx)
+	gamification.StartRPGScheduler(schedCtx, gamificationService)
 
 	router := gin.Default()
 	router.MaxMultipartMemory = 20 << 20 // 20 MiB

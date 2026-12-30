@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"recomp/backend/internal/ai"
 	"recomp/backend/internal/gemini"
@@ -145,6 +146,7 @@ func GenerateTurnWithAI(
 	ap int,
 	breakdown []RPGAPSource,
 	turnDate, sourceDate string,
+	timeout time.Duration,
 ) RPGTurn {
 	fallback := BuildDeterministicFallbackTurn(c, p, ap, breakdown, turnDate, sourceDate)
 	if router == nil {
@@ -166,9 +168,14 @@ func GenerateTurnWithAI(
 		return fallback
 	}
 
+	if timeout <= 0 {
+		timeout = 18 * time.Second
+	}
 	userPrompt := buildRPGUserPrompt(c, p, recentTurns, yesterday, ap, breakdown)
+	aiCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	outcomes, err := router.RunStructured(
-		ctx,
+		aiCtx,
 		ai.ModeFallback,
 		"coach",
 		string(promptBytes),

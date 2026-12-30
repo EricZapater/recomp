@@ -297,3 +297,33 @@ func (r *Repository) ListRecentRPGTurns(ctx context.Context, userID string, limi
 	}
 	return out, rows.Err()
 }
+
+// ActiveRPGUser holds the user ID and timezone needed by the nightly RPG Dungeon Master scheduler.
+type ActiveRPGUser struct {
+	UserID   string
+	Timezone string
+}
+
+// ListActiveRPGUsers returns all active users with their configured timezone (default Europe/Madrid).
+func (r *Repository) ListActiveRPGUsers(ctx context.Context) ([]ActiveRPGUser, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT u.id::text, COALESCE(NULLIF(TRIM(us.timezone), ''), 'Europe/Madrid')
+		FROM users u
+		LEFT JOIN user_settings us ON us.user_id = u.id
+		WHERE u.is_active = TRUE`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]ActiveRPGUser, 0)
+	for rows.Next() {
+		var u ActiveRPGUser
+		if scanErr := rows.Scan(&u.UserID, &u.Timezone); scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}

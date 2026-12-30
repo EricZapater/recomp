@@ -104,12 +104,19 @@ export function GamificationPage() {
   const [heroTitleInput, setHeroTitleInput] = useState('');
   const [savingHero, setSavingHero] = useState(false);
 
-  const loadState = useCallback(async () => {
+  const loadState = useCallback(async (withSpinner = false) => {
+    if (withSpinner) setLoading(true);
     setError(null);
-    const res = await fetchRPGState();
-    setState(res);
-    setHeroNameInput(res.campaign.hero_name);
-    setHeroTitleInput(res.campaign.hero_title);
+    try {
+      const res = await fetchRPGState();
+      setState(res);
+      setHeroNameInput(res.campaign?.hero_name ?? '');
+      setHeroTitleInput(res.campaign?.hero_title ?? '');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No s'ha pogut carregar l'aventura RPG");
+    } finally {
+      if (withSpinner) setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -167,20 +174,29 @@ export function GamificationPage() {
   if (loading) {
     return (
       <div className="space-y-4">
-        <div className="h-36 animate-pulse rounded-2xl border border-slate-800 bg-slate-900/70" />
-        <div className="h-64 animate-pulse rounded-2xl border border-slate-800 bg-slate-900/70" />
+        <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-amber-500/25 bg-slate-900/80 px-6 py-14 text-center">
+          <Loader2 className="h-7 w-7 animate-spin text-amber-300" aria-hidden="true" />
+          <div>
+            <p className="text-sm font-semibold text-amber-100">
+              El Dungeon Master està preparant el torn d&apos;avui...
+            </p>
+            <p className="mt-1 text-xs text-slate-400">
+              Calculant Punts d&apos;Acció d&apos;ahir i obrint la crònica.
+            </p>
+          </div>
+        </div>
       </div>
     );
   }
 
-  if (!state) {
+  if (!state || !state.campaign || !state.today_turn || !state.profile || !state.level) {
     return (
       <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-5 text-sm text-rose-100">
         <p className="font-semibold">Error carregant la campanya RPG</p>
         {error && <p className="mt-1 text-xs text-rose-200/90">{error}</p>}
         <button
           type="button"
-          onClick={() => void loadState()}
+          onClick={() => void loadState(true)}
           className="mt-3 min-h-[38px] rounded-xl bg-rose-500/20 px-3 text-xs font-semibold text-rose-100 hover:bg-rose-500/30"
         >
           Reintentar
@@ -189,7 +205,15 @@ export function GamificationPage() {
     );
   }
 
-  const { campaign, profile, level, today_turn: turn, chapters, chronicle } = state;
+  const { campaign, profile, level, today_turn: turn } = state;
+  const chapters = state.chapters ?? [];
+  const chronicle = state.chronicle ?? [];
+  const apBreakdown = turn.ap_breakdown ?? [];
+  const options = turn.options ?? [];
+  const factions = campaign.factions ?? [];
+  const companions = campaign.companions ?? [];
+  const inventory = campaign.inventory ?? [];
+  const scars = campaign.scars ?? [];
   const hpPct = Math.max(0, Math.min(100, Math.round((campaign.hp / Math.max(1, campaign.max_hp)) * 100)));
   const currentChapter = chapters.find((ch) => ch.number === turn.chapter_number) ?? chapters[0];
   const sceneMeta = SCENE_META[turn.scene_type] ?? SCENE_META.exploration;
@@ -204,7 +228,7 @@ export function GamificationPage() {
     { key: 'INT', val: profile.int, color: 'text-amber-300' },
   ];
 
-  const narrativeParagraphs = turn.narrative
+  const narrativeParagraphs = (turn.narrative ?? '')
     .split(/\n+/)
     .map((p) => p.trim())
     .filter(Boolean);
@@ -385,7 +409,7 @@ export function GamificationPage() {
               <span className="text-[10px] text-slate-500">1 jugada / dia</span>
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {turn.ap_breakdown.map((src) => (
+              {apBreakdown.map((src) => (
                 <span
                   key={src.code}
                   title={src.detail}
@@ -562,7 +586,7 @@ export function GamificationPage() {
               </div>
 
               <div className="space-y-2.5">
-                {turn.options.map((opt) => {
+                {options.map((opt) => {
                   const risk = RISK_META[opt.risk] ?? RISK_META.medium;
                   const isBusy = playingId === opt.id;
                   const disabled = opt.locked || Boolean(playingId);
@@ -652,7 +676,7 @@ export function GamificationPage() {
               Reputació amb les Cases i Ordes
             </h2>
             <div className="space-y-3">
-              {campaign.factions.map((f) => (
+              {factions.map((f) => (
                 <div key={f.id} className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
                   <div className="flex items-baseline justify-between gap-2">
                     <div>
@@ -682,7 +706,7 @@ export function GamificationPage() {
               La Companyia
             </h2>
             <div className="grid gap-2.5 sm:grid-cols-3">
-              {campaign.companions.map((comp) => (
+              {companions.map((comp) => (
                 <div key={comp.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
                   <div className="flex items-center justify-between gap-1">
                     <p className="text-sm font-semibold text-white">{comp.name}</p>
@@ -702,13 +726,13 @@ export function GamificationPage() {
             <section className="space-y-2.5 rounded-2xl border border-slate-800 bg-slate-900/75 p-4">
               <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
                 <Backpack className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                Relíquies i Equip ({campaign.inventory.length})
+                Relíquies i Equip ({inventory.length})
               </h2>
-              {campaign.inventory.length === 0 ? (
+              {inventory.length === 0 ? (
                 <p className="text-xs text-slate-400">Encara no portes relíquies addicionals.</p>
               ) : (
                 <ul className="space-y-2">
-                  {campaign.inventory.map((it, idx) => (
+                  {inventory.map((it, idx) => (
                     <li
                       key={`${it.name}-${idx}`}
                       className="flex items-start justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2"
@@ -729,15 +753,15 @@ export function GamificationPage() {
             <section className="space-y-2.5 rounded-2xl border border-slate-800 bg-slate-900/75 p-4">
               <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
                 <AlertTriangle className="h-4 w-4 text-rose-400" aria-hidden="true" />
-                Ferides i Cicatrius ({campaign.scars.length})
+                Ferides i Cicatrius ({scars.length})
               </h2>
-              {campaign.scars.length === 0 ? (
+              {scars.length === 0 ? (
                 <p className="flex items-center gap-1.5 text-xs text-emerald-300/90">
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" /> Sense ferides actives.
                 </p>
               ) : (
                 <ul className="space-y-2">
-                  {campaign.scars.map((sc, idx) => (
+                  {scars.map((sc, idx) => (
                     <li
                       key={`${sc.name}-${idx}`}
                       className="flex items-start justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2"

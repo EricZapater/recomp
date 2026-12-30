@@ -296,18 +296,8 @@ func (s *Service) executeMorningBriefing(
 	}
 
 	if sendPush && s.pushSvc != nil && res.Session != nil {
-		title := fmt.Sprintf("Bon dia! Resum del %02d/%02d al Coach", localNow.Day(), int(localNow.Month()))
-		body := "Ja tens la foto d'ahir, els teus objectius i el pla d'avui en un fil nou."
-		if gamSummary != nil {
-			if gamSummary.LeveledUpTo != nil {
-				title = fmt.Sprintf("Nivell %d assolit! Resum del %02d/%02d", *gamSummary.LeveledUpTo, localNow.Day(), int(localNow.Month()))
-				body = fmt.Sprintf("Enhorabona (%s)! Ahir +%d XP. Obre el Coach per veure el resum i el pla d'avui.", gamSummary.LevelProgress.Rank, gamSummary.YesterdayXP)
-			} else if len(gamSummary.NewAchievements) > 0 {
-				body = fmt.Sprintf("Trofeu nou: %s! Ahir %+d XP. Obre el resum i el pla d'avui.", gamSummary.NewAchievements[0], gamSummary.YesterdayXP)
-			} else if gamSummary.YesterdayXP > 0 {
-				body = fmt.Sprintf("Ahir +%d XP (Nivell %d). Ja tens la foto d'ahir i el pla d'avui al Coach.", gamSummary.YesterdayXP, gamSummary.LevelProgress.Level)
-			}
-		}
+		title := fmt.Sprintf("Anàlisi del Coach · %02d/%02d", localNow.Day(), int(localNow.Month()))
+		body := "Ja tens la lectura d'ahir i l'enfocament d'avui al xat del Coach."
 		payload := webpush.PushPayload{
 			Title: title,
 			Body:  body,

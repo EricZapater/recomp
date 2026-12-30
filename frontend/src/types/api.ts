@@ -1036,7 +1036,25 @@ export interface ParseNutritionPlanResponse {
   consensus_log_id?: number;
 }
 
-export type AIConsensusTaskType = 'meal' | 'body' | 'nutrition_plan';
+export interface CoachProviderProposal {
+  provider: string;
+  label: string;
+  model?: string;
+  final_message?: string;
+  key_points?: string[];
+  agreed: boolean;
+  consensus_comment?: string;
+  error?: string;
+}
+
+export interface CoachConsensusRound {
+  iteration: number;
+  proposals: CoachProviderProposal[];
+  agreed: boolean;
+  summary?: string;
+}
+
+export type AIConsensusTaskType = 'meal' | 'body' | 'nutrition_plan' | 'coach';
 
 export interface AIConsensusLogListItem {
   id: number;
@@ -1062,7 +1080,7 @@ export interface AIConsensusLogListItem {
 }
 
 export interface AIConsensusLog extends AIConsensusLogListItem {
-  rounds: Array<MealConsensusRound | BodyConsensusRound | PlanConsensusRound>;
+  rounds: Array<MealConsensusRound | BodyConsensusRound | PlanConsensusRound | CoachConsensusRound>;
   final_result: unknown;
 }
 

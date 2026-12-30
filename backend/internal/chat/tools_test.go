@@ -107,7 +107,7 @@ func TestMorningBriefingPrompt(t *testing.T) {
 	if !strings.Contains(prompt, "{{USER_CONTEXT}}") {
 		t.Fatalf("morning_briefing.txt missing {{USER_CONTEXT}} placeholder")
 	}
-	if !strings.Contains(prompt, "yesterday_date") || !strings.Contains(prompt, "today_date") {
-		t.Fatalf("morning_briefing.txt missing yesterday_date/today_date sections")
+	if !strings.Contains(prompt, "Què ha anat bé") || !strings.Contains(prompt, "Què ha anat malament") || !strings.Contains(prompt, "Com enfocar-nos avui") {
+		t.Fatalf("morning_briefing.txt missing unified Coach analysis sections")
 	}
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Bot, Loader2, MessageSquarePlus, RotateCcw, Send, Trash2, Wrench } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Bot, Loader2, MessageSquarePlus, RotateCcw, ScrollText, Send, Trash2, Wrench } from 'lucide-react';
 import {
   createChatSession,
   deleteChatSession,
@@ -13,7 +13,7 @@ import type { ChatMessage, ChatSession, ChatToolCall } from '../types/api';
 const QUICK_CHIPS = [
   'Què sopo avui?',
   'Com va la setmana?',
-  'Què toca entrenar avui?',
+  'Com porto els entrenaments aquesta setmana?',
   'Com va el meu progrés corporal?',
 ];
 
@@ -31,6 +31,12 @@ interface ProviderErrorState {
 }
 
 function providerBadgeStyle(provider?: string): { label: string; cls: string } {
+  if (provider === 'consensus') {
+    return {
+      label: 'Consens IA',
+      cls: 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30',
+    };
+  }
   if (provider === 'cloudflare') {
     return {
       label: 'Cloudflare AI',
@@ -399,6 +405,16 @@ export function CoachPage() {
             </option>
           ))}
         </select>
+
+        <Link
+          to="/ai-logs"
+          aria-label="Logs debat IA"
+          title="Logs debat IA"
+          className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
+        >
+          <ScrollText className="h-4 w-4" aria-hidden="true" />
+          <span className="hidden sm:inline">Debat</span>
+        </Link>
 
         <button
           type="button"

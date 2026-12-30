@@ -11,6 +11,7 @@ import type {
   AIConsensusLogListItem,
   AIConsensusTaskType,
   BodyConsensusRound,
+  CoachConsensusRound,
   MealConsensusRound,
   PlanConsensusRound,
 } from '../types/api';
@@ -19,16 +20,19 @@ const TASK_LABELS: Record<AIConsensusTaskType, string> = {
   meal: 'Àpat',
   body: 'Corporal',
   nutrition_plan: 'Pauta',
+  coach: 'Coach',
 };
 
 const TASK_BADGE_CLS: Record<AIConsensusTaskType, string> = {
   meal: 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30',
   body: 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30',
   nutrition_plan: 'bg-violet-500/15 text-violet-300 ring-1 ring-violet-500/30',
+  coach: 'bg-indigo-500/15 text-indigo-300 ring-1 ring-indigo-500/30',
 };
 
 const FILTERS: Array<{ key: AIConsensusTaskType | ''; label: string }> = [
   { key: '', label: 'Tots' },
+  { key: 'coach', label: 'Coach' },
   { key: 'meal', label: 'Àpats' },
   { key: 'body', label: 'Corporal' },
   { key: 'nutrition_plan', label: 'Pauta nutri' },
@@ -153,6 +157,25 @@ export function AIConsensusLogsPage() {
       );
     }
 
+    if (taskType === 'coach') {
+      const msg = typeof prop.final_message === 'string' ? prop.final_message : '';
+      const pts = Array.isArray(prop.key_points) ? (prop.key_points as string[]) : [];
+      return (
+        <div className="mt-1.5 space-y-1">
+          {pts.length > 0 && (
+            <p className="text-[11px] text-indigo-300">
+              Claus: {pts.join(' · ')}
+            </p>
+          )}
+          {msg && (
+            <p className="line-clamp-4 whitespace-pre-wrap text-[11px] text-slate-300">
+              {msg}
+            </p>
+          )}
+        </div>
+      );
+    }
+
     const kcal = prop.kcal_target;
     const prot = prop.protein_g_target;
     const carbs = prop.carbs_g_target;
@@ -187,7 +210,7 @@ export function AIConsensusLogsPage() {
       </div>
 
       {/* Filter tabs */}
-      <div role="tablist" className="grid grid-cols-4 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/50 p-1">
+      <div role="tablist" className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/50 p-1 sm:grid-cols-5">
         {FILTERS.map((f) => (
           <button
             key={f.key || 'all'}
@@ -348,7 +371,7 @@ export function AIConsensusLogsPage() {
                     ) : detail ? (
                       <>
                         <div className="space-y-2.5">
-                          {(detail.rounds as Array<MealConsensusRound | BodyConsensusRound | PlanConsensusRound>).map((round) => (
+                          {(detail.rounds as Array<MealConsensusRound | BodyConsensusRound | PlanConsensusRound | CoachConsensusRound>).map((round) => (
                             <div key={round.iteration} className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-xs font-semibold text-white">Ronda {round.iteration}</span>

@@ -1,0 +1,25 @@
+{
+  "type": "OBJECT",
+  "properties": {
+    "final_message": {
+      "type": "STRING",
+      "description": "Resposta final unificada del Coach en català, en prosa fluida, directa, sense condescendència ni vinyetes innecessàries."
+    },
+    "key_points": {
+      "type": "ARRAY",
+      "description": "2 a 4 idees clau o focus concrets acordats per reforçar el que va bé i corregir el que coixeja.",
+      "items": {
+        "type": "STRING"
+      }
+    },
+    "agreed": {
+      "type": "BOOLEAN",
+      "description": "Cert si s'arriba a un acord clar en diagnòstic, to i pla d'acció; fals si encara hi ha discrepàncies rellevants."
+    },
+    "consensus_comment": {
+      "type": "STRING",
+      "description": "Nota breu en català (1-2 frases) explicant què s'ha debatut, corregit o mantingut de l'altre Coach."
+    }
+  },
+  "required": ["final_message", "key_points", "agreed", "consensus_comment"]
+}

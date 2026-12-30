@@ -13,6 +13,7 @@ const (
 	ConsensusTaskMeal          = "meal"
 	ConsensusTaskBody          = "body"
 	ConsensusTaskNutritionPlan = "nutrition_plan"
+	ConsensusTaskCoach         = "coach"
 )
 
 var ErrConsensusLogNotFound = errors.New("registre de consens no trobat")
@@ -20,7 +21,7 @@ var ErrConsensusLogNotFound = errors.New("registre de consens no trobat")
 // IsValidConsensusTaskType validates a consensus log task_type filter.
 func IsValidConsensusTaskType(taskType string) bool {
 	switch strings.TrimSpace(taskType) {
-	case ConsensusTaskMeal, ConsensusTaskBody, ConsensusTaskNutritionPlan:
+	case ConsensusTaskMeal, ConsensusTaskBody, ConsensusTaskNutritionPlan, ConsensusTaskCoach:
 		return true
 	default:
 		return false
