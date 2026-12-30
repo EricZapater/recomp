@@ -383,3 +383,71 @@ func (h *Handler) ApplyNutritionPlan(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, res)
 }
+
+func (h *Handler) ListFoods(c *gin.Context) {
+	userID := c.GetString("user_id")
+	q := c.Query("q")
+	source := c.Query("source")
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "40"))
+	items, err := h.service.SearchFoods(c.Request.Context(), userID, q, source, limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "No s'han pogut cercar els aliments"})
+		return
+	}
+	c.JSON(http.StatusOK, items)
+}
+
+func (h *Handler) CreateFood(c *gin.Context) {
+	var in CreateFoodInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Dades d'aliment no vàlides"})
+		return
+	}
+	userID := c.GetString("user_id")
+	created, err := h.service.CreateFood(c.Request.Context(), userID, in)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusCreated, created)
+}
+
+func (h *Handler) DeleteFood(c *gin.Context) {
+	id, ok := parseIDParam(c)
+	if !ok {
+		return
+	}
+	userID := c.GetString("user_id")
+	err := h.service.DeleteFood(c.Request.Context(), userID, id)
+	if errors.Is(err, ErrFoodNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "No s'ha pogut eliminar l'aliment"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func (h *Handler) DismissFoodSuggestion(c *gin.Context) {
+	mealID, ok := parseIDParam(c)
+	if !ok {
+		return
+	}
+	idx, err := strconv.Atoi(c.Param("index"))
+	if err != nil || idx < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Índex d'ingredient no vàlid"})
+		return
+	}
+	userID := c.GetString("user_id")
+	if err := h.service.DismissMealFoodSuggestion(c.Request.Context(), userID, mealID, idx); err != nil {
+		if errors.Is(err, ErrMealNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "No s'ha pogut actualitzar l'avís"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}

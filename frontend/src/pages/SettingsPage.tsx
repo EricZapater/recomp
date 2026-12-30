@@ -36,7 +36,7 @@ import {
 } from '../api/workouts';
 import { OffDaysManager } from '../components/OffDaysManager';
 import { useAuthStore } from '../store/authStore';
-import type { AIMode, HealthConnectTokenResponse, IntegrationsStatus, UserSettings } from '../types/api';
+import type { AIMode, HealthConnectTokenResponse, IntegrationsStatus, SyncSources, UserSettings } from '../types/api';
 import {
   detectPushEnvironment,
   getActiveBrowserSubscription,
@@ -105,7 +105,7 @@ export function SettingsPage() {
   // Import defaults
   const [impMeals, setImpMeals] = useState(true);
   const [impCarbs, setImpCarbs] = useState(true);
-  const [impWorkouts, setImpWorkouts] = useState(true);
+  const [impWorkouts] = useState(false);
   const [impReplace, setImpReplace] = useState(false);
   const [importing, setImporting] = useState(false);
 
@@ -333,6 +333,34 @@ export function SettingsPage() {
       setFeedback({ type: 'ok', text: `Credencials de ${target === 'hevy' ? 'Hevy' : 'Garmin'} esborrades.` });
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error esborrant credencials' });
+    } finally {
+      setSavingIntegrations(false);
+    }
+  };
+
+  const handleToggleDomainSource = async (domain: keyof SyncSources, provider: string) => {
+    if (!integrations) return;
+    const current: SyncSources = integrations.sync_sources ?? {
+      strength: ['hevy', 'garmin', 'coros', 'health_connect', 'manual'],
+      cardio: ['garmin', 'coros', 'health_connect', 'manual'],
+      daily_activity: ['garmin', 'coros', 'health_connect', 'manual'],
+    };
+    const list = current[domain] ?? [];
+    const nextList = list.includes(provider)
+      ? list.filter((item) => item !== provider)
+      : [...list, provider];
+    const nextSources: SyncSources = {
+      ...current,
+      [domain]: nextList,
+    };
+    setSavingIntegrations(true);
+    setFeedback(null);
+    try {
+      const updated = await updateIntegrations({ sync_sources: nextSources });
+      setIntegrations(updated);
+      setFeedback({ type: 'ok', text: 'Orígens de sincronització actualitzats.' });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error actualitzant orígens' });
     } finally {
       setSavingIntegrations(false);
     }
@@ -1050,10 +1078,6 @@ export function SettingsPage() {
             <input type="checkbox" checked={impCarbs} onChange={(e) => setImpCarbs(e.target.checked)} className="h-4 w-4 accent-emerald-500" />
             <span>Equivalències de carbohidrats</span>
           </label>
-          <label className="flex min-h-[36px] cursor-pointer items-center gap-2">
-            <input type="checkbox" checked={impWorkouts} onChange={(e) => setImpWorkouts(e.target.checked)} className="h-4 w-4 accent-emerald-500" />
-            <span>Rutina d&apos;entrenament (5 dies)</span>
-          </label>
           <label className="flex min-h-[36px] cursor-pointer items-center gap-2 text-amber-300">
             <input type="checkbox" checked={impReplace} onChange={(e) => setImpReplace(e.target.checked)} className="h-4 w-4 accent-amber-500" />
             <span>Substituir existents</span>
@@ -1074,8 +1098,86 @@ export function SettingsPage() {
         <div>
           <h2 className="text-base font-semibold text-white">Integracions (Hevy, Garmin, COROS i Health Connect)</h2>
           <p className="mt-0.5 text-xs text-slate-400">
-            Marca les integracions que vols sincronitzar tant automàticament amb el timer com amb el botó únic d&apos;Entrenaments.
+            Configura quins orígens alimenten cada tipus de dada (força, cardio i activitat diària). Les sessions coincidents entre fonts es fusionen automàticament.
           </p>
+        </div>
+
+        {/* Per-domain Sync Sources matrix */}
+        <div className="space-y-3 rounded-xl border border-emerald-500/30 bg-slate-950/70 p-4">
+          <p className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
+            Orígens de sincronització per categoria
+          </p>
+          {(
+            [
+              {
+                key: 'strength',
+                label: 'Força',
+                hint: 'Sessions de força (objectiu setmanal)',
+                options: [
+                  { id: 'hevy', label: 'Hevy', configured: Boolean(integrations?.hevy_configured) },
+                  { id: 'garmin', label: 'Garmin', configured: Boolean(integrations?.garmin_configured) },
+                  { id: 'coros', label: 'COROS', configured: Boolean(integrations?.coros_configured) },
+                  { id: 'health_connect', label: 'Health Connect', configured: Boolean(integrations?.health_connect_configured) },
+                  { id: 'manual', label: 'Manual', configured: true },
+                ],
+              },
+              {
+                key: 'cardio',
+                label: 'Cardio',
+                hint: 'Sessions cardiovasculars (objectiu setmanal)',
+                options: [
+                  { id: 'garmin', label: 'Garmin', configured: Boolean(integrations?.garmin_configured) },
+                  { id: 'coros', label: 'COROS', configured: Boolean(integrations?.coros_configured) },
+                  { id: 'health_connect', label: 'Health Connect', configured: Boolean(integrations?.health_connect_configured) },
+                  { id: 'manual', label: 'Manual', configured: true },
+                ],
+              },
+              {
+                key: 'daily_activity',
+                label: 'Activitat diària',
+                hint: 'Passos NEAT, son, kcal actives i FC en repòs',
+                options: [
+                  { id: 'garmin', label: 'Garmin', configured: Boolean(integrations?.garmin_configured) },
+                  { id: 'coros', label: 'COROS', configured: Boolean(integrations?.coros_configured) },
+                  { id: 'health_connect', label: 'Health Connect', configured: Boolean(integrations?.health_connect_configured) },
+                  { id: 'manual', label: 'Manual', configured: true },
+                ],
+              },
+            ] as const
+          ).map((row) => {
+            const selected = integrations?.sync_sources?.[row.key] ?? [];
+            return (
+              <div key={row.key} className="space-y-1.5 border-t border-slate-800/80 pt-2.5 first:border-t-0 first:pt-0">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="text-xs font-semibold text-white">{row.label}</span>
+                  <span className="text-[11px] text-slate-400">{row.hint}</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {row.options.map((opt) => {
+                    const active = selected.includes(opt.id);
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={savingIntegrations}
+                        onClick={() => void handleToggleDomainSource(row.key, opt.id)}
+                        className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition disabled:opacity-50 ${
+                          active
+                            ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-200'
+                            : 'border-slate-700 bg-slate-900 text-slate-400 hover:border-slate-500 hover:text-slate-200'
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        {!opt.configured && (
+                          <span className="text-[10px] opacity-60">(no config.)</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
         </div>
 
         <div className={`space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 transition ${integrations?.hevy_enabled === false ? 'opacity-65' : ''}`}>

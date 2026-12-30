@@ -7,7 +7,7 @@
     },
     "items": {
       "type": "ARRAY",
-      "description": "Llista desglossada d'ingredients detectats amb consulta per a USDA i macros de reserva.",
+      "description": "Llista desglossada d'ingredients detectats amb consulta per a BEDCA (ES), consulta de reserva per a USDA (EN) i macros estimats de reserva.",
       "items": {
         "type": "OBJECT",
         "properties": {
@@ -15,9 +15,13 @@
             "type": "STRING",
             "description": "Nom de l'ingredient en català."
           },
+          "bedca_query": {
+            "type": "STRING",
+            "description": "Consulta genèrica en castellà optimitzada per a BEDCA incloent l'estat de cocció/preparació (ex: pechuga de pollo a la plancha, arroz blanco hervido, aceite de oliva)."
+          },
           "usda_query": {
             "type": "STRING",
-            "description": "Consulta genèrica en anglès per a USDA FoodData Central incloent l'estat de preparació (ex: chicken breast grilled cooked)."
+            "description": "Consulta genèrica de reserva en anglès per a USDA FoodData Central incloent l'estat de preparació (ex: chicken breast grilled cooked)."
           },
           "estimated_grams": {
             "type": "INTEGER",
@@ -28,7 +32,7 @@
           "carbs_g": { "type": "NUMBER" },
           "fat_g": { "type": "NUMBER" }
         },
-        "required": ["name", "usda_query", "estimated_grams", "kcal", "protein_g", "carbs_g", "fat_g"]
+        "required": ["name", "bedca_query", "usda_query", "estimated_grams", "kcal", "protein_g", "carbs_g", "fat_g"]
       }
     },
     "confidence": {

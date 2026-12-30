@@ -197,7 +197,7 @@ func (e *ToolExecutor) getTodaySummary(ctx context.Context, userID string) (any,
 		"remaining":         dash.Daily.Remaining,
 		"activity":          dash.Daily.Activity,
 		"meals_today":       mealsCompact,
-		"today_plan":        dash.TodayPlan,
+		"weekly_adherence":  dash.Weekly,
 		"workouts_today":    todayWorkouts,
 		"workout_completed": len(todayWorkouts) > 0,
 	}, nil
@@ -325,11 +325,14 @@ func (e *ToolExecutor) getWeeklyProgress(ctx context.Context, userID string, wee
 		}
 	}
 
-	// Strength & cardio workouts per week
+	// Strength & cardio workouts per week (filtered by configured sync sources)
+	sources := workouts.LoadUserSyncSources(ctx, e.db, userID)
+	strengthFilter := workouts.BuildWorkoutSourceSQLFilter(sources.Strength)
+	cardioFilter := workouts.BuildWorkoutSourceSQLFilter(sources.Cardio)
 	wRows, err := e.db.QueryContext(ctx, `
 		SELECT TO_CHAR(DATE_TRUNC('week', (started_at AT TIME ZONE $2)::date::timestamp), 'YYYY-MM-DD') AS ws,
-		       COALESCE(SUM(CASE WHEN `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int,
-		       COALESCE(SUM(CASE WHEN NOT `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int
+		       COALESCE(SUM(CASE WHEN `+workouts.SQLIsStrengthCondition+` AND `+strengthFilter+` THEN 1 ELSE 0 END), 0)::int,
+		       COALESCE(SUM(CASE WHEN NOT `+workouts.SQLIsStrengthCondition+` AND `+cardioFilter+` THEN 1 ELSE 0 END), 0)::int
 		FROM workouts
 		WHERE user_id = $1 AND started_at >= $3
 		GROUP BY DATE_TRUNC('week', (started_at AT TIME ZONE $2)::date::timestamp)`,
@@ -436,54 +439,24 @@ func (e *ToolExecutor) getMealTemplates(ctx context.Context, userID, mealType st
 	}, nil
 }
 
-func (e *ToolExecutor) getWorkoutPlan(ctx context.Context, userID, day string) (any, error) {
-	if state, stateErr := e.workoutsSvc.GetWorkoutPlanConfigState(ctx, userID); stateErr == nil && state != nil {
-		if state.Config.Mode == workouts.PlanModeHevyTrainer {
-			return map[string]any{
-				"mode":                 workouts.PlanModeHevyTrainer,
-				"note":                 "L'usuari segueix el programa directament a Hevy Trainer (sense pla fix a Recomp). No proposis plantilles antigues; basa't en els entrenaments sincronitzats d'Hevy i els objectius setmanals.",
-				"last_completed_title": state.LastCompletedTitle,
-				"last_completed_at":    state.LastCompletedAt,
-				"plan":                 []any{},
-			}, nil
-		}
-		if state.Config.Mode == workouts.PlanModeHevyRotation {
-			return map[string]any{
-				"mode":                 workouts.PlanModeHevyRotation,
-				"source_label":         state.Config.HevySourceLabel,
-				"next_routine":         state.ActiveRoutine,
-				"all_routines":         state.Config.CachedRoutines,
-				"last_completed_title": state.LastCompletedTitle,
-				"last_completed_at":    state.LastCompletedAt,
-			}, nil
-		}
-	}
-
-	plan, err := e.workoutsSvc.ListWorkoutPlans(ctx, userID)
+func (e *ToolExecutor) getWorkoutPlan(ctx context.Context, userID, _ string) (any, error) {
+	dash, err := e.dashboardSvc.GetDashboard(ctx, userID, "")
 	if err != nil {
-		return nil, err
+		return map[string]any{
+			"mode": "weekly_targets_only",
+			"note": "El pla fix d'entrenaments està ocult de moment. El seguiment es fa únicament per número de sessions setmanals de força i cardio.",
+			"plan": []any{},
+		}, nil
 	}
-	targetDay := strings.ToLower(strings.TrimSpace(day))
-	if targetDay == "" || targetDay == "all" {
-		return map[string]any{"day": "all", "plan": plan}, nil
-	}
-	if targetDay == "today" {
-		cfg, err := e.settingsRepo.GetSettings(ctx, userID)
-		tz := "Europe/Madrid"
-		if err == nil && cfg.Timezone != "" {
-			tz = cfg.Timezone
-		}
-		loc := nutrition.LoadUserLocation(tz)
-		targetDay = strings.ToLower(time.Now().In(loc).Weekday().String())
-	}
-
-	var filtered []workouts.WorkoutPlanDay
-	for _, p := range plan {
-		if p.DayOfWeek == targetDay {
-			filtered = append(filtered, p)
-		}
-	}
-	return map[string]any{"day": targetDay, "plan": filtered}, nil
+	return map[string]any{
+		"mode":                   "weekly_targets_only",
+		"note":                   "El pla fix d'entrenaments està ocult de moment. No proposis rutines fixes; basa't en els objectius setmanals de sessions de força i cardio i en l'historial sincronitzat.",
+		"strength_sessions_done": dash.Weekly.StrengthSessionsDone,
+		"strength_sessions_goal": dash.Weekly.StrengthSessionsGoal,
+		"cardio_sessions_done":   dash.Weekly.CardioSessionsDone,
+		"cardio_sessions_goal":   dash.Weekly.CardioSessionsGoal,
+		"plan":                   []any{},
+	}, nil
 }
 
 func (e *ToolExecutor) getLatestBodyAnalysis(ctx context.Context, userID string) (any, error) {

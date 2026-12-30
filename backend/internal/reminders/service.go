@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -544,34 +543,65 @@ func (s *Service) evaluateCondition(
 		}, true, nil
 
 	case TypeWorkout:
-		var planMode string
-		_ = s.db.QueryRowContext(ctx, `
-			SELECT COALESCE(workout_plan_config->>'mode', 'manual')
+		var strengthGoal, cardioGoal int
+		err := s.db.QueryRowContext(ctx, `
+			SELECT strength_sessions_target, cardio_sessions_target
 			FROM user_settings
 			WHERE user_id = $1::uuid`,
 			u.UserID,
-		).Scan(&planMode)
-		if planMode == "hevy_trainer" {
-			return webpush.PushPayload{}, false, nil
-		}
-		weekday := strings.ToLower(localNow.Weekday().String())
-		var name, sessionType string
-		var durationMin int
-		err := s.db.QueryRowContext(ctx, `
-			SELECT name, session_type, duration_minutes
-			FROM workout_plans
-			WHERE user_id = $1::uuid AND day_of_week = $2 AND is_active = TRUE`,
-			u.UserID, weekday,
-		).Scan(&name, &sessionType, &durationMin)
-		if errors.Is(err, sql.ErrNoRows) {
-			return webpush.PushPayload{}, false, nil
-		}
-		if err != nil {
+		).Scan(&strengthGoal, &cardioGoal)
+		if err != nil || (strengthGoal <= 0 && cardioGoal <= 0) {
 			return webpush.PushPayload{}, false, err
 		}
+
+		// Skip if already worked out today
+		dayStart := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc)
+		dayEnd := dayStart.AddDate(0, 0, 1)
+		var trainedToday bool
+		_ = s.db.QueryRowContext(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM workouts
+				WHERE user_id = $1::uuid AND started_at >= $2 AND started_at < $3
+			)`, u.UserID, dayStart.UTC(), dayEnd.UTC(),
+		).Scan(&trainedToday)
+		if trainedToday {
+			return webpush.PushPayload{}, false, nil
+		}
+
+		// Weekly counts (Monday 00:00 local -> next Monday 00:00 local) filtered by configured sync sources
+		offset := (int(localNow.Weekday()) + 6) % 7
+		weekStart := dayStart.AddDate(0, 0, -offset)
+		weekEnd := weekStart.AddDate(0, 0, 7)
+		sources := workouts.LoadUserSyncSources(ctx, s.db, u.UserID)
+		strengthFilter := workouts.BuildWorkoutSourceSQLFilter(sources.Strength)
+		cardioFilter := workouts.BuildWorkoutSourceSQLFilter(sources.Cardio)
+		var strDone, cardioDone int
+		if qErr := s.db.QueryRowContext(ctx, `
+			SELECT
+				COALESCE(SUM(CASE WHEN `+workouts.SQLIsStrengthCondition+` AND `+strengthFilter+` THEN 1 ELSE 0 END), 0)::int,
+				COALESCE(SUM(CASE WHEN NOT `+workouts.SQLIsStrengthCondition+` AND `+cardioFilter+` THEN 1 ELSE 0 END), 0)::int
+			FROM workouts
+			WHERE user_id = $1::uuid AND started_at >= $2 AND started_at < $3`,
+			u.UserID, weekStart.UTC(), weekEnd.UTC(),
+		).Scan(&strDone, &cardioDone); qErr != nil {
+			return webpush.PushPayload{}, false, qErr
+		}
+		needStr := strengthGoal > 0 && strDone < strengthGoal
+		needCardio := cardioGoal > 0 && cardioDone < cardioGoal
+		if !needStr && !needCardio {
+			return webpush.PushPayload{}, false, nil
+		}
+
+		var parts []string
+		if strengthGoal > 0 {
+			parts = append(parts, fmt.Sprintf("Força %d/%d", strDone, strengthGoal))
+		}
+		if cardioGoal > 0 {
+			parts = append(parts, fmt.Sprintf("Cardio %d/%d", cardioDone, cardioGoal))
+		}
 		return webpush.PushPayload{
-			Title: fmt.Sprintf("Entrenament d'avui: %s", name),
-			Body:  fmt.Sprintf("Sessió planificada de %d min (%s). Som-hi!", durationMin, sessionType),
+			Title: "Recordatori d'entrenament",
+			Body:  fmt.Sprintf("Objectiu setmanal: %s. Encara no has registrat cap sessió avui!", strings.Join(parts, " · ")),
 			URL:   "/workouts",
 			Tag:   "recomp-workout",
 		}, true, nil

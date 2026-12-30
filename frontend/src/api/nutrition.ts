@@ -5,8 +5,11 @@ import type {
   ApplyNutritionPlanResult,
   CarbEquivalent,
   CarbPayload,
+  CreateFoodPayload,
   CreateMealPayload,
   DailyMealsResponse,
+  FoodItem,
+  FoodSource,
   Meal,
   MealTemplate,
   MealType,
@@ -131,5 +134,32 @@ export function applyNutritionPlan(payload: ApplyNutritionPlanPayload): Promise<
   return apiFetch('/api/nutrition/import-plan/apply', {
     method: 'POST',
     body: JSON.stringify(payload),
+  });
+}
+
+export function listFoods(q = '', source: FoodSource | 'all' = 'all', limit = 40): Promise<FoodItem[]> {
+  const params = new URLSearchParams();
+  if (q.trim()) params.set('q', q.trim());
+  if (source !== 'all') params.set('source', source);
+  params.set('limit', String(limit));
+  return apiFetch(`/api/foods?${params.toString()}`);
+}
+
+export function createFood(payload: CreateFoodPayload): Promise<FoodItem> {
+  return apiFetch('/api/foods', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteFood(id: number): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/foods/${id}`, {
+    method: 'DELETE',
+  });
+}
+
+export function dismissMealFoodSuggestion(mealId: number, itemIndex: number): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/meals/${mealId}/items/${itemIndex}/dismiss-food`, {
+    method: 'POST',
   });
 }

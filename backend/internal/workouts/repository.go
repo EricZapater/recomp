@@ -40,6 +40,7 @@ type UserIntegrationSecrets struct {
 	HealthIngestTokenEnc   string
 	HealthConnectEnabled   bool
 	HealthIngestLastSyncAt *time.Time
+	SyncSources            SyncSources
 }
 
 // OAuthState holds temporary PKCE/DCR state while a user completes OAuth authorization.
@@ -72,13 +73,15 @@ func (r *Repository) GetIntegrationSecrets(ctx context.Context, userID string) (
 	var cServerURL, cTokenEndpoint, cClientID, cClientSecretEnc, cAccessEnc, cRefreshEnc sql.NullString
 	var hHash, hEnc sql.NullString
 	var hevySync, gSync, cExp, cSync, hSync sql.NullTime
+	var syncSourcesRaw []byte
 
 	err := r.db.QueryRowContext(ctx, `
 		SELECT user_id::text, hevy_api_key_enc, hevy_enabled, hevy_last_sync_at,
 		       garmin_email, garmin_password_enc, garmin_enabled, garmin_last_sync_at, garmin_mfa_pending,
 		       coros_server_url, coros_token_endpoint, coros_client_id, coros_client_secret_enc,
 		       coros_access_token_enc, coros_refresh_token_enc, coros_enabled, coros_token_expires_at, coros_last_sync_at,
-		       health_ingest_token_hash, health_ingest_token_enc, health_connect_enabled, health_ingest_last_sync_at
+		       health_ingest_token_hash, health_ingest_token_enc, health_connect_enabled, health_ingest_last_sync_at,
+		       sync_sources
 		FROM user_integrations
 		WHERE user_id = $1`,
 		userID,
@@ -88,6 +91,7 @@ func (r *Repository) GetIntegrationSecrets(ctx context.Context, userID string) (
 		&cServerURL, &cTokenEndpoint, &cClientID, &cClientSecretEnc,
 		&cAccessEnc, &cRefreshEnc, &s.CorosEnabled, &cExp, &cSync,
 		&hHash, &hEnc, &s.HealthConnectEnabled, &hSync,
+		&syncSourcesRaw,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &UserIntegrationSecrets{
@@ -96,11 +100,13 @@ func (r *Repository) GetIntegrationSecrets(ctx context.Context, userID string) (
 			GarminEnabled:        true,
 			CorosEnabled:         true,
 			HealthConnectEnabled: true,
+			SyncSources:          ResolveSyncSources(nil, true, true, true, true),
 		}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	s.SyncSources = ResolveSyncSources(syncSourcesRaw, s.HevyEnabled, s.GarminEnabled, s.CorosEnabled, s.HealthConnectEnabled)
 	if hevyEnc.Valid {
 		s.HevyAPIKeyEnc = hevyEnc.String
 	}
@@ -632,25 +638,30 @@ func (r *Repository) UpsertWearableWorkoutWithFusion(
 		return false, err
 	}
 
-	// 2. Search Hevy-only candidates within +-45 minutes
+	// 2. Search Hevy and other wearable candidates within +-45 minutes for fusion/deduplication
 	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`
-		SELECT id, started_at, ended_at, COALESCE(activity_type, '')
+		SELECT id, source, started_at, ended_at, COALESCE(activity_type, '')
 		FROM workouts
 		WHERE user_id = $1
-		  AND source = 'hevy'
+		  AND source IN ('hevy', 'garmin', 'coros', 'health_connect', 'merged')
 		  AND %s IS NULL
 		  AND started_at BETWEEN $2::timestamptz - INTERVAL '45 minutes' AND $2::timestamptz + INTERVAL '45 minutes'
-		ORDER BY ABS(EXTRACT(EPOCH FROM (started_at - $2::timestamptz))) ASC`, extCol),
+		ORDER BY (CASE WHEN source = 'hevy' THEN 0 ELSE 1 END) ASC,
+		         ABS(EXTRACT(EPOCH FROM (started_at - $2::timestamptz))) ASC`, extCol),
 		userID, startedAt,
 	)
 	if err != nil {
 		return false, err
 	}
-	var candidates []fusionCandidate
+	type wearableCandidate struct {
+		fusionCandidate
+		Source string
+	}
+	var candidates []wearableCandidate
 	for rows.Next() {
-		var cand fusionCandidate
+		var cand wearableCandidate
 		var endNull sql.NullTime
-		if err := rows.Scan(&cand.ID, &cand.StartedAt, &endNull, &cand.ActivityType); err != nil {
+		if err := rows.Scan(&cand.ID, &cand.Source, &cand.StartedAt, &endNull, &cand.ActivityType); err != nil {
 			rows.Close()
 			return false, err
 		}
@@ -666,15 +677,28 @@ func (r *Repository) UpsertWearableWorkoutWithFusion(
 		wearableEnd = *endedAt
 	}
 	for _, cand := range candidates {
-		if ShouldFuseWorkouts(cand.StartedAt, cand.EndedAt, startedAt, wearableEnd, activityType) {
+		shouldFuse := false
+		if cand.Source == "hevy" {
+			shouldFuse = ShouldFuseWorkouts(cand.StartedAt, cand.EndedAt, startedAt, wearableEnd, activityType)
+		} else {
+			sameCategory := IsWearableStrengthType(cand.ActivityType) == IsWearableStrengthType(activityType)
+			diff := cand.StartedAt.Sub(startedAt)
+			if diff < 0 {
+				diff = -diff
+			}
+			if sameCategory && (diff <= 15*time.Minute || overlapDuration(cand.StartedAt, cand.EndedAt, startedAt, wearableEnd) >= 15*time.Minute) {
+				shouldFuse = true
+			}
+		}
+		if shouldFuse {
 			if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
 				UPDATE workouts
 				SET source = 'merged',
-				    wearable_source = $2,
+				    wearable_source = COALESCE(wearable_source, $2),
 				    %s = $3,
 				    avg_hr = COALESCE($4, avg_hr),
 				    calories_burned = COALESCE($5, calories_burned),
-				    garmin_payload = $6,
+				    garmin_payload = COALESCE(garmin_payload, $6),
 				    updated_at = NOW()
 				WHERE id = $1`, extCol),
 				cand.ID, provider, extID, avgHR, calories, wearablePayload,

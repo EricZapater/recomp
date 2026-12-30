@@ -3,7 +3,6 @@ package dashboard
 import (
 	"context"
 	"math"
-	"strings"
 
 	"recomp/backend/internal/nutrition"
 	"recomp/backend/internal/settings"
@@ -111,36 +110,10 @@ func (s *Service) GetDashboard(ctx context.Context, userID, dateStr string) (*Da
 		return nil, err
 	}
 
-	dayOfWeek := strings.ToLower(dayStart.Weekday().String())
+	// Workout plans are temporarily hidden: track weekly strength/cardio session targets only.
 	var plan *PlannedWorkoutSummary
 	var workoutPlanMode string
 	var lastHevy *workouts.LastHevyWorkoutSummary
-	if s.workoutPlanner != nil {
-		workoutPlanMode, lastHevy = s.workoutPlanner.GetDashboardTrainingContext(ctx, userID)
-		resolved, rErr := s.workoutPlanner.ResolveTodayPlan(ctx, userID, dayOfWeek)
-		if rErr != nil {
-			return nil, rErr
-		}
-		if resolved != nil {
-			plan = &PlannedWorkoutSummary{
-				DayOfWeek:       resolved.DayOfWeek,
-				Name:            resolved.Name,
-				SessionType:     resolved.SessionType,
-				DurationMinutes: resolved.DurationMinutes,
-				DefaultRIR:      resolved.DefaultRIR,
-				ExercisesCount:  resolved.ExercisesCount,
-				Exercises:       resolved.Exercises,
-				SourceMode:      resolved.SourceMode,
-				SourceLabel:     resolved.SourceLabel,
-				RoutineID:       resolved.RoutineID,
-			}
-		}
-	} else {
-		plan, err = s.repo.GetDayWorkoutPlan(ctx, userID, dayOfWeek)
-		if err != nil {
-			return nil, err
-		}
-	}
 
 	offDay, _ := s.settingsRepo.GetOffDay(ctx, userID, normDate)
 
@@ -151,8 +124,7 @@ func (s *Service) GetDashboard(ctx context.Context, userID, dateStr string) (*Da
 	dayMode := "standard"
 	if userCfg.NutritionDayTargets.Enabled {
 		hasWorkoutToday, _ := s.repo.HasWorkoutOnDate(ctx, userID, dayStart, dayEnd)
-		isOffWorkouts := offDay != nil && offDay.SkipWorkouts && !hasWorkoutToday
-		isTrainingDay := hasWorkoutToday || (!isOffWorkouts && plan != nil && plan.SessionType != "rest")
+		isTrainingDay := hasWorkoutToday
 		if isTrainingDay {
 			dayMode = "training"
 			effKcal += userCfg.NutritionDayTargets.TrainingKcalDelta

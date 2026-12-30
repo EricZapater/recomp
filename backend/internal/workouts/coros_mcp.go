@@ -1309,75 +1309,84 @@ func (s *Service) SyncCorosForUser(ctx context.Context, userID string, days int)
 	startDate := now.AddDate(0, 0, -(days - 1)).Format("20060102")
 
 	res := &SyncCorosResult{}
+	sources := secrets.SyncSources
 	dailyByDate := map[string]*GarminDailyPayload{}
 
-	if healthTxt, toolErr := session.CallTool(ctx, "queryDailyHealthData", map[string]any{
-		"startDate": startDate,
-		"endDate":   endDate,
-		"metrics":   "all",
-	}); toolErr != nil {
-		res.Warnings = append(res.Warnings, "Salut diària COROS: "+toolErr.Error())
-	} else {
-		for _, d := range ParseCorosDailyHealth(healthTxt) {
-			mergeDailyEntry(dailyByDate, d)
+	if sources.HasDailyActivitySource("coros") {
+		if healthTxt, toolErr := session.CallTool(ctx, "queryDailyHealthData", map[string]any{
+			"startDate": startDate,
+			"endDate":   endDate,
+			"metrics":   "all",
+		}); toolErr != nil {
+			res.Warnings = append(res.Warnings, "Salut diària COROS: "+toolErr.Error())
+		} else {
+			for _, d := range ParseCorosDailyHealth(healthTxt) {
+				mergeDailyEntry(dailyByDate, d)
+			}
+		}
+
+		if sleepTxt, toolErr := session.CallTool(ctx, "querySleepOverview", map[string]any{
+			"startDate": startDate,
+			"endDate":   endDate,
+		}); toolErr != nil {
+			res.Warnings = append(res.Warnings, "Son COROS: "+toolErr.Error())
+		} else {
+			for _, d := range ParseCorosSleepOverview(sleepTxt) {
+				mergeDailyEntry(dailyByDate, d)
+			}
+		}
+
+		for _, d := range sortedDailySlice(dailyByDate) {
+			if err := s.repo.UpsertDailyActivity(ctx, userID, d); err != nil {
+				s.repo.MarkCorosSyncResult(ctx, userID, err)
+				return nil, err
+			}
+			res.DailySynced++
 		}
 	}
 
-	if sleepTxt, toolErr := session.CallTool(ctx, "querySleepOverview", map[string]any{
-		"startDate": startDate,
-		"endDate":   endDate,
-	}); toolErr != nil {
-		res.Warnings = append(res.Warnings, "Son COROS: "+toolErr.Error())
-	} else {
-		for _, d := range ParseCorosSleepOverview(sleepTxt) {
-			mergeDailyEntry(dailyByDate, d)
-		}
-	}
-
-	for _, d := range sortedDailySlice(dailyByDate) {
-		if err := s.repo.UpsertDailyActivity(ctx, userID, d); err != nil {
-			s.repo.MarkCorosSyncResult(ctx, userID, err)
-			return nil, err
-		}
-		res.DailySynced++
-	}
-
-	sportTxt, sportErr := session.CallTool(ctx, "querySportRecords", map[string]any{
-		"startDate": startDate,
-		"endDate":   endDate,
-		"limit":     50,
-	})
-	if sportErr != nil {
-		if len(res.Warnings) > 0 && res.DailySynced == 0 {
-			s.repo.MarkCorosSyncResult(ctx, userID, sportErr)
-			return nil, sportErr
-		}
-		res.Warnings = append(res.Warnings, "Activitats COROS: "+sportErr.Error())
-	} else {
-		activities := ParseCorosSportRecords(sportTxt, time.Local)
-		enriched := 0
-		for i := range activities {
-			rec := &activities[i]
-			if (rec.AvgHR == nil || rec.CaloriesBurned == nil) && rec.LabelID != "" && rec.SportType > 0 && enriched < 15 {
-				if sumTxt, sumErr := session.CallTool(ctx, "queryActivitySummary", map[string]any{
-					"labelId":   rec.LabelID,
-					"sportType": rec.SportType,
-				}); sumErr == nil {
-					ParseCorosActivitySummary(rec, sumTxt)
+	if sources.HasStrengthSource("coros") || sources.HasCardioSource("coros") {
+		sportTxt, sportErr := session.CallTool(ctx, "querySportRecords", map[string]any{
+			"startDate": startDate,
+			"endDate":   endDate,
+			"limit":     50,
+		})
+		if sportErr != nil {
+			if len(res.Warnings) > 0 && res.DailySynced == 0 {
+				s.repo.MarkCorosSyncResult(ctx, userID, sportErr)
+				return nil, sportErr
+			}
+			res.Warnings = append(res.Warnings, "Activitats COROS: "+sportErr.Error())
+		} else {
+			activities := ParseCorosSportRecords(sportTxt, time.Local)
+			enriched := 0
+			for i := range activities {
+				rec := &activities[i]
+				isStr := IsWearableStrengthType(rec.ActivityType)
+				if (isStr && !sources.HasStrengthSource("coros")) || (!isStr && !sources.HasCardioSource("coros")) {
+					continue
 				}
-				enriched++
-			}
-			merged, upErr := s.repo.UpsertWearableWorkoutWithFusion(
-				ctx, userID, "coros", rec.LabelID, rec.ActivityType, rec.Title,
-				rec.StartedAt, rec.EndedAt, rec.DurationMinutes, rec.AvgHR, rec.CaloriesBurned, rec.RawPayload,
-			)
-			if upErr != nil {
-				s.repo.MarkCorosSyncResult(ctx, userID, upErr)
-				return nil, upErr
-			}
-			res.WorkoutsSynced++
-			if merged {
-				res.Merged++
+				if (rec.AvgHR == nil || rec.CaloriesBurned == nil) && rec.LabelID != "" && rec.SportType > 0 && enriched < 15 {
+					if sumTxt, sumErr := session.CallTool(ctx, "queryActivitySummary", map[string]any{
+						"labelId":   rec.LabelID,
+						"sportType": rec.SportType,
+					}); sumErr == nil {
+						ParseCorosActivitySummary(rec, sumTxt)
+					}
+					enriched++
+				}
+				merged, upErr := s.repo.UpsertWearableWorkoutWithFusion(
+					ctx, userID, "coros", rec.LabelID, rec.ActivityType, rec.Title,
+					rec.StartedAt, rec.EndedAt, rec.DurationMinutes, rec.AvgHR, rec.CaloriesBurned, rec.RawPayload,
+				)
+				if upErr != nil {
+					s.repo.MarkCorosSyncResult(ctx, userID, upErr)
+					return nil, upErr
+				}
+				res.WorkoutsSynced++
+				if merged {
+					res.Merged++
+				}
 			}
 		}
 	}

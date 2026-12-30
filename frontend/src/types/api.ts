@@ -99,6 +99,12 @@ export interface UserSettings {
   updated_at: string;
 }
 
+export interface SyncSources {
+  strength: string[];
+  cardio: string[];
+  daily_activity: string[];
+}
+
 export interface IntegrationsStatus {
   hevy_configured: boolean;
   hevy_enabled: boolean;
@@ -118,6 +124,7 @@ export interface IntegrationsStatus {
   health_connect_enabled: boolean;
   health_connect_last_sync_at: string | null;
   health_connect_last_error: string | null;
+  sync_sources?: SyncSources;
   updated_at: string;
 }
 
@@ -203,6 +210,51 @@ export interface CarbPayload {
 
 export type MealAnalysisStatus = 'pending' | 'processing' | 'completed' | 'failed';
 
+export type FoodSource = 'bedca' | 'usda' | 'ai_inferred' | 'manual';
+
+export interface MacroPer100g {
+  kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+}
+
+export interface FoodItem {
+  id: number;
+  user_id?: string | null;
+  source: FoodSource;
+  bedca_id?: number | null;
+  usda_fdc_id?: number | null;
+  name_es: string;
+  name_en: string;
+  edible_portion: number;
+  kcal_per_100g: number;
+  protein_per_100g: number;
+  carbs_per_100g: number;
+  fat_per_100g: number;
+  fiber_per_100g?: number | null;
+  sugar_per_100g?: number | null;
+  sat_fat_per_100g?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateFoodPayload {
+  name_es: string;
+  name_en?: string;
+  source: Exclude<FoodSource, 'bedca'>;
+  usda_fdc_id?: number | null;
+  kcal_per_100g: number;
+  protein_per_100g: number;
+  carbs_per_100g: number;
+  fat_per_100g: number;
+  fiber_per_100g?: number | null;
+  sugar_per_100g?: number | null;
+  sat_fat_per_100g?: number | null;
+  meal_id?: number | null;
+  item_index?: number | null;
+}
+
 export interface Meal {
   id: number;
   user_id: string;
@@ -221,6 +273,7 @@ export interface Meal {
   analysis_error?: string | null;
   analysis_attempts?: number;
   analysis_log_id?: number | null;
+  analysis_items?: MealAnalysisItem[];
   created_at: string;
   updated_at: string;
 }
@@ -267,13 +320,20 @@ export interface CreateMealPayload {
 
 export interface MealAnalysisItem {
   name: string;
+  bedca_query?: string;
   usda_query?: string;
   estimated_grams: number;
   kcal: number;
   protein_g: number;
   carbs_g: number;
   fat_g: number;
-  source?: 'usda' | 'ai_fallback';
+  source?: FoodSource;
+  from_local_db?: boolean;
+  suggest_add_to_db?: boolean;
+  food_id?: number;
+  bedca_id?: number;
+  matched_name?: string;
+  per_100g?: MacroPer100g;
   usda_fdc_id?: number;
   usda_description?: string;
   usda_data_type?: string;
@@ -281,6 +341,7 @@ export interface MealAnalysisItem {
 
 export interface MealCompositionItem {
   name: string;
+  bedca_query?: string;
   usda_query: string;
   estimated_grams: number;
   kcal: number;
@@ -319,6 +380,10 @@ export interface USDAValidationSummary {
   validated_items: number;
   fallback_items: number;
   total_items: number;
+  bedca_items?: number;
+  local_custom_items?: number;
+  usda_items?: number;
+  ai_inferred_items?: number;
   using_demo_key?: boolean;
   warning?: string;
 }

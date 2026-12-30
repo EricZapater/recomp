@@ -3,6 +3,7 @@ import type {
   ImportDefaultsPayload,
   ImportDefaultsResult,
   IntegrationsStatus,
+  SyncSources,
   UpdateNutritionPlanPayload,
   UserSettings,
 } from '../types/api';
@@ -46,6 +47,7 @@ export function updateIntegrations(payload: {
   garmin_enabled?: boolean;
   coros_enabled?: boolean;
   health_connect_enabled?: boolean;
+  sync_sources?: SyncSources;
 }): Promise<IntegrationsStatus> {
   return apiFetch('/api/integrations', {
     method: 'PUT',

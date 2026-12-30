@@ -1,39 +1,42 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus, RefreshCw, ShieldAlert, Upload } from 'lucide-react';
+import { fetchDashboard } from '../api/dashboard';
 import { listOffDays } from '../api/offDays';
-import { fetchIntegrations, fetchSettings, importDefaults } from '../api/settings';
+import { fetchIntegrations, fetchSettings } from '../api/settings';
 import {
   createManualWorkout,
   deleteManualWorkout,
-  deleteWorkoutPlanDay,
   importHealthConnectFile,
   listDailyActivity,
-  listWorkoutPlan,
   listWorkouts,
   submitGarminMFA,
   syncAllIntegrations,
   upsertDailyActivity,
-  upsertWorkoutPlanDay,
 } from '../api/workouts';
 import { DailyActivityTab } from '../components/workouts/DailyActivityTab';
 import { WorkoutHistoryTab } from '../components/workouts/WorkoutHistoryTab';
-import { WorkoutPlanTab } from '../components/workouts/WorkoutPlanTab';
 import type {
   DailyActivity,
-  DayOfWeek,
+  DashboardData,
   IntegrationsStatus,
   OffDay,
   UpsertDailyActivityPayload,
-  UpsertPlanDayPayload,
   Workout,
-  WorkoutPlanDay,
   WorkoutSource,
 } from '../types/api';
 
 import { getTodayLocalISO } from '../utils/dates';
 
-type TabKey = 'plan' | 'history' | 'activity';
+type TabKey = 'history' | 'activity';
+
+const SOURCE_LABELS: Record<string, string> = {
+  hevy: 'Hevy',
+  garmin: 'Garmin',
+  coros: 'COROS',
+  health_connect: 'Health Connect',
+  manual: 'Manual',
+};
 
 function formatSyncTime(iso: string | null): string {
   if (!iso) return 'Mai';
@@ -61,13 +64,14 @@ const MANUAL_SPORTS = [
 ];
 
 export function WorkoutsPage() {
-  const [tab, setTab] = useState<TabKey>('plan');
+  const [tab, setTab] = useState<TabKey>('history');
   const [sourceFilter, setSourceFilter] = useState<WorkoutSource | 'all'>('all');
 
   const [integrations, setIntegrations] = useState<IntegrationsStatus | null>(null);
   const [stepsTarget, setStepsTarget] = useState(7500);
+  const [strengthTarget, setStrengthTarget] = useState(4);
   const [cardioTarget, setCardioTarget] = useState(2);
-  const [plan, setPlan] = useState<WorkoutPlanDay[]>([]);
+  const [weeklyProgress, setWeeklyProgress] = useState<DashboardData['weekly'] | null>(null);
   const [workouts, setWorkouts] = useState<Workout[]>([]);
   const [activity, setActivity] = useState<DailyActivity[]>([]);
   const [todayOffDay, setTodayOffDay] = useState<OffDay | null>(null);
@@ -94,10 +98,10 @@ export function WorkoutsPage() {
 
   const loadAll = useCallback(async (source: WorkoutSource | 'all') => {
     const today = getTodayLocalISO();
-    const [integ, cfg, pl, wk, act, offRes] = await Promise.all([
+    const [integ, cfg, dash, wk, act, offRes] = await Promise.all([
       fetchIntegrations(),
       fetchSettings(),
-      listWorkoutPlan(),
+      fetchDashboard(today).catch(() => null),
       listWorkouts(30, source),
       listDailyActivity(14),
       listOffDays(today, today).catch(() => [] as OffDay[]),
@@ -105,8 +109,9 @@ export function WorkoutsPage() {
     setIntegrations(integ);
     setMfaRequired(integ.garmin_mfa_pending);
     setStepsTarget(cfg.steps_target);
+    setStrengthTarget(cfg.strength_sessions_target);
     setCardioTarget(cfg.cardio_sessions_target);
-    setPlan(pl);
+    setWeeklyProgress(dash?.weekly ?? null);
     setWorkouts(wk);
     setActivity(act);
     setTodayOffDay(offRes[0] ?? null);
@@ -187,23 +192,6 @@ export function WorkoutsPage() {
     } finally {
       setImportingHC(false);
     }
-  };
-
-  const handleUpsertDay = async (day: DayOfWeek, payload: UpsertPlanDayPayload) => {
-    await upsertWorkoutPlanDay(day, payload);
-    setPlan(await listWorkoutPlan());
-    setFeedback({ type: 'ok', text: 'Rutina actualitzada.' });
-  };
-
-  const handleDeleteDay = async (day: DayOfWeek) => {
-    await deleteWorkoutPlanDay(day);
-    setPlan(await listWorkoutPlan());
-  };
-
-  const handleImportPlanDefaults = async () => {
-    await importDefaults({ meals: false, carbs: false, workouts: true, replace: false });
-    setPlan(await listWorkoutPlan());
-    setFeedback({ type: 'ok', text: 'Rutina base importada.' });
   };
 
   const handleSaveManualWorkout = async (e: FormEvent) => {
@@ -543,11 +531,80 @@ export function WorkoutsPage() {
         </div>
       )}
 
+      {/* Weekly session goals summary (replaces hidden workout plan) */}
+      <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-white">Objectiu setmanal de sessions</h2>
+            {weeklyProgress && (
+              <p className="text-[11px] text-slate-400">
+                Setmana {weeklyProgress.week_start} → {weeklyProgress.week_end}
+              </p>
+            )}
+          </div>
+          <Link
+            to="/settings"
+            className="text-xs font-semibold text-emerald-400 hover:text-emerald-300"
+          >
+            Orígens i objectius →
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-xs font-semibold text-sky-300">Força</span>
+              <span className="text-sm font-bold tabular-nums text-white">
+                {weeklyProgress?.strength_sessions_done ?? 0}
+                <span className="ml-1 text-xs font-normal text-slate-400">/ {strengthTarget} sess.</span>
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full rounded-full bg-sky-400 transition-all duration-300"
+                style={{
+                  width: `${strengthTarget > 0 ? Math.min(100, Math.round(((weeklyProgress?.strength_sessions_done ?? 0) / strengthTarget) * 100)) : 0}%`,
+                }}
+              />
+            </div>
+            <p className="text-[10px] text-slate-400">
+              Orígens:{' '}
+              {(integrations?.sync_sources?.strength ?? []).length > 0
+                ? (integrations?.sync_sources?.strength ?? []).map((s) => SOURCE_LABELS[s] ?? s).join(', ')
+                : 'Cap seleccionat'}
+            </p>
+          </div>
+
+          <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-xs font-semibold text-amber-300">Cardio</span>
+              <span className="text-sm font-bold tabular-nums text-white">
+                {weeklyProgress?.cardio_sessions_done ?? 0}
+                <span className="ml-1 text-xs font-normal text-slate-400">/ {cardioTarget} sess.</span>
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full rounded-full bg-amber-400 transition-all duration-300"
+                style={{
+                  width: `${cardioTarget > 0 ? Math.min(100, Math.round(((weeklyProgress?.cardio_sessions_done ?? 0) / cardioTarget) * 100)) : 0}%`,
+                }}
+              />
+            </div>
+            <p className="text-[10px] text-slate-400">
+              Orígens:{' '}
+              {(integrations?.sync_sources?.cardio ?? []).length > 0
+                ? (integrations?.sync_sources?.cardio ?? []).map((s) => SOURCE_LABELS[s] ?? s).join(', ')
+                : 'Cap seleccionat'}
+            </p>
+          </div>
+        </div>
+      </section>
+
       {/* Sub-tabs */}
-      <div role="tablist" className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/50 p-1">
+      <div role="tablist" className="grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/50 p-1">
         {(
           [
-            { key: 'plan', label: 'Pla' },
             { key: 'history', label: `Historial (${workouts.length})` },
             { key: 'activity', label: 'Activitat' },
           ] as const
@@ -569,22 +626,6 @@ export function WorkoutsPage() {
 
       {loading ? (
         <div className="h-44 animate-pulse rounded-2xl bg-slate-900" />
-      ) : tab === 'plan' ? (
-        <WorkoutPlanTab
-          plan={plan}
-          hevyConfigured={Boolean(integrations?.hevy_configured)}
-          cardioSessionsTarget={cardioTarget}
-          onUpsertDay={handleUpsertDay}
-          onDeleteDay={handleDeleteDay}
-          onImportDefaults={handleImportPlanDefaults}
-          onHevyImported={(updatedPlan) => {
-            setPlan(updatedPlan);
-            setFeedback({ type: 'ok', text: "Rutines d'Hevy importades al pla setmanal." });
-          }}
-          onRefreshPlan={async () => {
-            setPlan(await listWorkoutPlan());
-          }}
-        />
       ) : tab === 'history' ? (
         <WorkoutHistoryTab
           workouts={workouts}

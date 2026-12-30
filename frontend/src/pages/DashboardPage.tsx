@@ -7,7 +7,6 @@ import {
   Cloud,
   Coins,
   Database,
-  Dumbbell,
   Flame,
   Footprints,
   HardDrive,
@@ -785,83 +784,6 @@ export function DashboardPage() {
               </div>
             </div>
           </section>
-
-          {/* Rutina del dia (si n'hi ha) o mode Hevy Trainer */}
-          {data.today_plan ? (
-            <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
-                  <Dumbbell className="h-5 w-5" aria-hidden="true" />
-                </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <p className="text-xs text-slate-400">
-                      Sessió planificada ({data.today_plan.duration_minutes} min)
-                    </p>
-                    {data.today_plan.source_label && (
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                          data.today_plan.source_mode === 'manual'
-                            ? 'bg-slate-800 text-slate-300'
-                            : 'bg-sky-500/15 text-sky-300'
-                        }`}
-                      >
-                        {data.today_plan.source_label}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-sm font-semibold text-white">{data.today_plan.name}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-300">
-                  {data.today_plan.exercises_count} exercicis
-                </span>
-                <Link
-                  to="/workouts"
-                  className="text-xs font-medium text-sky-400 hover:text-sky-300"
-                >
-                  Pla →
-                </Link>
-              </div>
-            </section>
-          ) : data.workout_plan_mode === 'hevy_trainer' ? (
-            <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-slate-900/60 p-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
-                  <Dumbbell className="h-5 w-5" aria-hidden="true" />
-                </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                      Hevy Trainer actiu
-                    </span>
-                    <p className="text-xs text-slate-400">Sense pla fix a Recomp</p>
-                  </div>
-                  {data.last_hevy_workout ? (
-                    <p className="mt-0.5 text-sm font-semibold text-white">
-                      Última sessió: {data.last_hevy_workout.title}
-                      {data.last_hevy_workout.duration_minutes ? (
-                        <span className="ml-1.5 text-xs font-normal text-slate-400">
-                          ({data.last_hevy_workout.duration_minutes} min)
-                        </span>
-                      ) : null}
-                    </p>
-                  ) : (
-                    <p className="mt-0.5 text-sm font-medium text-slate-200">
-                      Segueixes les sessions directament a Hevy
-                    </p>
-                  )}
-                </div>
-              </div>
-              <Link
-                to="/workouts"
-                className="text-xs font-medium text-emerald-400 hover:text-emerald-300"
-              >
-                Pla →
-              </Link>
-            </section>
-          ) : null}
 
           {/* Àpats del dia */}
           <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">

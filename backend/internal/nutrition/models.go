@@ -59,33 +59,42 @@ type Meal struct {
 	CarbsG           float64         `json:"carbs_g"`
 	FatG             float64         `json:"fat_g"`
 	AIRawJSON        json.RawMessage `json:"ai_raw_json,omitempty"`
-	IsVerified       bool            `json:"is_verified"`
-	AnalysisStatus   string          `json:"analysis_status"`
-	AnalysisError    *string         `json:"analysis_error,omitempty"`
-	AnalysisAttempts int             `json:"analysis_attempts"`
-	AnalysisLogID    *int64          `json:"analysis_log_id,omitempty"`
-	CreatedAt        time.Time       `json:"created_at"`
-	UpdatedAt        time.Time       `json:"updated_at"`
+	IsVerified       bool               `json:"is_verified"`
+	AnalysisStatus   string             `json:"analysis_status"`
+	AnalysisError    *string            `json:"analysis_error,omitempty"`
+	AnalysisAttempts int                `json:"analysis_attempts"`
+	AnalysisLogID    *int64             `json:"analysis_log_id,omitempty"`
+	AnalysisItems    []MealAnalysisItem `json:"analysis_items,omitempty"`
+	CreatedAt        time.Time          `json:"created_at"`
+	UpdatedAt        time.Time          `json:"updated_at"`
 }
 
 // MealAnalysisItem describes one food item in the final analyzed meal.
 type MealAnalysisItem struct {
-	Name            string  `json:"name"`
-	USDAQuery       string  `json:"usda_query,omitempty"`
-	EstimatedGrams  int     `json:"estimated_grams"`
-	Kcal            int     `json:"kcal"`
-	ProteinG        float64 `json:"protein_g"`
-	CarbsG          float64 `json:"carbs_g"`
-	FatG            float64 `json:"fat_g"`
-	Source          string  `json:"source,omitempty"` // "usda" | "ai_fallback"
-	USDAFdcID       int     `json:"usda_fdc_id,omitempty"`
-	USDADescription string  `json:"usda_description,omitempty"`
-	USDADataType    string  `json:"usda_data_type,omitempty"`
+	Name            string        `json:"name"`
+	BEDCAQuery      string        `json:"bedca_query,omitempty"`
+	USDAQuery       string        `json:"usda_query,omitempty"`
+	EstimatedGrams  int           `json:"estimated_grams"`
+	Kcal            int           `json:"kcal"`
+	ProteinG        float64       `json:"protein_g"`
+	CarbsG          float64       `json:"carbs_g"`
+	FatG            float64       `json:"fat_g"`
+	Source          string        `json:"source,omitempty"` // "bedca" | "usda" | "ai_inferred" | "manual"
+	FromLocalDB     bool          `json:"from_local_db,omitempty"`
+	SuggestAddToDB  bool          `json:"suggest_add_to_db,omitempty"`
+	FoodID          *int64        `json:"food_id,omitempty"`
+	BEDCAID         *int          `json:"bedca_id,omitempty"`
+	MatchedName     string        `json:"matched_name,omitempty"`
+	Per100g         *MacroPer100g `json:"per_100g,omitempty"`
+	USDAFdcID       int           `json:"usda_fdc_id,omitempty"`
+	USDADescription string        `json:"usda_description,omitempty"`
+	USDADataType    string        `json:"usda_data_type,omitempty"`
 }
 
 // MealCompositionItem represents one ingredient proposed by an AI during composition/consensus rounds.
 type MealCompositionItem struct {
 	Name           string  `json:"name"`
+	BEDCAQuery     string  `json:"bedca_query,omitempty"`
 	USDAQuery      string  `json:"usda_query"`
 	EstimatedGrams int     `json:"estimated_grams"`
 	Kcal           int     `json:"kcal"`
@@ -133,13 +142,17 @@ type MealConsensusSummary struct {
 	Rounds        []MealConsensusRound `json:"rounds"`
 }
 
-// USDAValidationSummary reports how many items were validated via USDA FoodData Central.
+// USDAValidationSummary reports macro resolution breakdown across local DB (BEDCA + user foods), USDA API, and AI inferred.
 type USDAValidationSummary struct {
-	ValidatedItems int    `json:"validated_items"`
-	FallbackItems  int    `json:"fallback_items"`
-	TotalItems     int    `json:"total_items"`
-	UsingDemoKey   bool   `json:"using_demo_key,omitempty"`
-	Warning        string `json:"warning,omitempty"`
+	ValidatedItems   int    `json:"validated_items"`
+	FallbackItems    int    `json:"fallback_items"`
+	TotalItems       int    `json:"total_items"`
+	BEDCAItems       int    `json:"bedca_items,omitempty"`
+	LocalCustomItems int    `json:"local_custom_items,omitempty"`
+	USDAItems        int    `json:"usda_items,omitempty"`
+	AIInferredItems  int    `json:"ai_inferred_items,omitempty"`
+	UsingDemoKey     bool   `json:"using_demo_key,omitempty"`
+	Warning          string `json:"warning,omitempty"`
 }
 
 // MealAnalysisResult mirrors the final validated meal analysis.

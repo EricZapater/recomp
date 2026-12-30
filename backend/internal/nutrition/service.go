@@ -85,6 +85,7 @@ type Service struct {
 	storage       *storage.Storage
 	aiRouter      *ai.Router
 	usdaClient    *USDAClient
+	foodResolver  *FoodResolver
 	consensusLogs ai.ConsensusLogRecorder
 	assetsDir     string
 
@@ -106,9 +107,142 @@ func (s *Service) ConfigureAI(router *ai.Router, assetsDir string) {
 	s.assetsDir = assetsDir
 }
 
-// ConfigureUSDA attaches the USDA FoodData Central API client for macro validation.
+// ConfigureUSDA attaches the USDA FoodData Central API client for Tier-2 macro validation.
 func (s *Service) ConfigureUSDA(client *USDAClient) {
 	s.usdaClient = client
+	s.foodResolver = NewFoodResolver(s.repo, client)
+}
+
+func (s *Service) resolver() *FoodResolver {
+	if s.foodResolver == nil {
+		usda := s.usdaClient
+		if usda == nil {
+			usda = NewUSDAClient("", "")
+		}
+		s.foodResolver = NewFoodResolver(s.repo, usda)
+	}
+	return s.foodResolver
+}
+
+// --- Local Foods DB (BEDCA + user-saved foods) ---
+
+func (s *Service) SearchFoods(ctx context.Context, userID, query, sourceFilter string, limit int) ([]Food, error) {
+	return s.repo.SearchFoods(ctx, userID, query, sourceFilter, limit)
+}
+
+func (s *Service) CreateFood(ctx context.Context, userID string, in CreateFoodInput) (*Food, error) {
+	nameES := strings.TrimSpace(in.NameES)
+	if nameES == "" {
+		return nil, fmt.Errorf("el nom de l'aliment és obligatori")
+	}
+	if in.KcalPer100g < 0 || in.ProteinPer100 < 0 || in.CarbsPer100 < 0 || in.FatPer100 < 0 {
+		return nil, fmt.Errorf("els macros per 100g no poden ser negatius")
+	}
+	src := strings.ToLower(strings.TrimSpace(in.Source))
+	if src == "" {
+		src = FoodSourceManual
+	}
+	if !IsValidUserFoodSource(src) {
+		return nil, fmt.Errorf("origen d'aliment no vàlid (usa usda, ai_inferred o manual)")
+	}
+
+	created, err := s.repo.CreateUserFood(ctx, userID, Food{
+		Source:        src,
+		USDAFdcID:     in.USDAFdcID,
+		NameES:        nameES,
+		NameEN:        strings.TrimSpace(in.NameEN),
+		EdiblePortion: 1.0,
+		KcalPer100g:   in.KcalPer100g,
+		ProteinPer100: in.ProteinPer100,
+		CarbsPer100:   in.CarbsPer100,
+		FatPer100:     in.FatPer100,
+		FiberPer100:   in.FiberPer100,
+		SugarPer100:   in.SugarPer100,
+		SatFatPer100:  in.SatFatPer100,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// If saved from a meal suggestion prompt, link the meal item and recalculate totals deterministically.
+	if in.MealID != nil && in.ItemIndex != nil && *in.ItemIndex >= 0 {
+		if meal, mErr := s.repo.GetMeal(ctx, userID, *in.MealID); mErr == nil && meal != nil && len(meal.AIRawJSON) > 0 {
+			var rawMap map[string]any
+			if json.Unmarshal(meal.AIRawJSON, &rawMap) == nil {
+				var trace struct {
+					Analysis MealAnalysisResult `json:"analysis"`
+				}
+				if json.Unmarshal(meal.AIRawJSON, &trace) == nil && *in.ItemIndex < len(trace.Analysis.Items) {
+					it := &trace.Analysis.Items[*in.ItemIndex]
+					factor := float64(it.EstimatedGrams) / 100.0
+					it.Kcal = int(math.Round(created.KcalPer100g * factor))
+					it.ProteinG = round1(created.ProteinPer100 * factor)
+					it.CarbsG = round1(created.CarbsPer100 * factor)
+					it.FatG = round1(created.FatPer100 * factor)
+					it.Source = created.Source
+					it.FromLocalDB = true
+					it.SuggestAddToDB = false
+					idCopy := created.ID
+					it.FoodID = &idCopy
+					it.MatchedName = created.NameES
+					it.Per100g = &MacroPer100g{
+						Kcal:     round1(created.KcalPer100g),
+						ProteinG: round1(created.ProteinPer100),
+						CarbsG:   round1(created.CarbsPer100),
+						FatG:     round1(created.FatPer100),
+					}
+					var totals MacroTotals
+					for _, row := range trace.Analysis.Items {
+						totals.Kcal += row.Kcal
+						totals.ProteinG += row.ProteinG
+						totals.CarbsG += row.CarbsG
+						totals.FatG += row.FatG
+					}
+					totals.ProteinG = round1(totals.ProteinG)
+					totals.CarbsG = round1(totals.CarbsG)
+					totals.FatG = round1(totals.FatG)
+					trace.Analysis.Totals = totals
+					rawMap["analysis"] = trace.Analysis
+					if updatedRaw, jErr := json.Marshal(rawMap); jErr == nil {
+						_ = s.repo.UpdateMealRawAndMacros(ctx, userID, meal.ID, totals.Kcal, totals.ProteinG, totals.CarbsG, totals.FatG, updatedRaw)
+					}
+				}
+			}
+		}
+	}
+
+	return created, nil
+}
+
+func (s *Service) DeleteFood(ctx context.Context, userID string, id int64) error {
+	return s.repo.DeleteUserFood(ctx, userID, id)
+}
+
+func (s *Service) DismissMealFoodSuggestion(ctx context.Context, userID string, mealID int64, itemIndex int) error {
+	meal, err := s.repo.GetMeal(ctx, userID, mealID)
+	if err != nil {
+		return err
+	}
+	if len(meal.AIRawJSON) == 0 || itemIndex < 0 {
+		return nil
+	}
+	var rawMap map[string]any
+	if err := json.Unmarshal(meal.AIRawJSON, &rawMap); err != nil {
+		return nil
+	}
+	var trace struct {
+		Analysis MealAnalysisResult `json:"analysis"`
+	}
+	if err := json.Unmarshal(meal.AIRawJSON, &trace); err != nil || itemIndex >= len(trace.Analysis.Items) {
+		return nil
+	}
+	trace.Analysis.Items[itemIndex].SuggestAddToDB = false
+	rawMap["analysis"] = trace.Analysis
+	updatedRaw, err := json.Marshal(rawMap)
+	if err != nil {
+		return err
+	}
+	return s.repo.UpdateMealRawAndMacros(ctx, userID, meal.ID, meal.Kcal, meal.ProteinG, meal.CarbsG, meal.FatG, updatedRaw)
 }
 
 // ConfigureConsensusLogs attaches persistent per-user AI consensus logging.
@@ -598,11 +732,7 @@ func (s *Service) runMealAnalysisPipeline(
 		return nil, failedLogID, err
 	}
 
-	usdaClient := s.usdaClient
-	if usdaClient == nil {
-		usdaClient = NewUSDAClient("", "")
-	}
-	validatedItems, totals, usdaSummary := usdaClient.ValidateItems(ctx, agreed.Items)
+	validatedItems, totals, usdaSummary := s.resolver().ResolveItems(ctx, userID, agreed.Items)
 
 	finalAnalysis := MealAnalysisResult{
 		MealSummary: agreed.MealSummary,
@@ -630,7 +760,9 @@ func (s *Service) runMealAnalysisPipeline(
 	if len(consensusSummary.Providers) == 1 {
 		providerLabel = consensusSummary.Providers[0]
 	}
-	if usdaSummary.ValidatedItems > 0 {
+	if usdaSummary.BEDCAItems > 0 || usdaSummary.LocalCustomItems > 0 {
+		providerLabel += "+bedca"
+	} else if usdaSummary.USDAItems > 0 {
 		providerLabel += "+usda"
 	}
 
@@ -644,9 +776,9 @@ func (s *Service) runMealAnalysisPipeline(
 	var consensusLogID *int64
 	if s.consensusLogs != nil {
 		resultSummary := fmt.Sprintf(
-			"%d kcal · %.1fP · %.1fC · %.1fG (USDA %d/%d)",
+			"%d kcal · %.1fP · %.1fC · %.1fG (BEDCA %d · Propi %d · USDA %d · Inferit %d)",
 			totals.Kcal, totals.ProteinG, totals.CarbsG, totals.FatG,
-			usdaSummary.ValidatedItems, usdaSummary.TotalItems,
+			usdaSummary.BEDCAItems, usdaSummary.LocalCustomItems, usdaSummary.USDAItems, usdaSummary.AIInferredItems,
 		)
 		logCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

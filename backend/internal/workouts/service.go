@@ -112,17 +112,23 @@ func (s *Service) SyncHevyForUser(ctx context.Context, userID string, daysOverri
 	return res, nil
 }
 
-func (s *Service) persistGarminPayload(ctx context.Context, userID string, resp *GarminWorkerResponse) (*SyncGarminResult, error) {
+func (s *Service) persistGarminPayload(ctx context.Context, userID string, resp *GarminWorkerResponse, sources SyncSources) (*SyncGarminResult, error) {
 	out := &SyncGarminResult{Status: resp.Status}
 
-	for _, d := range resp.DailyActivity {
-		if err := s.repo.UpsertDailyActivity(ctx, userID, d); err != nil {
-			return nil, err
+	if sources.HasDailyActivitySource("garmin") {
+		for _, d := range resp.DailyActivity {
+			if err := s.repo.UpsertDailyActivity(ctx, userID, d); err != nil {
+				return nil, err
+			}
+			out.DailySynced++
 		}
-		out.DailySynced++
 	}
 
 	for _, act := range resp.Activities {
+		isStr := IsWearableStrengthType(act.ActivityType)
+		if (isStr && !sources.HasStrengthSource("garmin")) || (!isStr && !sources.HasCardioSource("garmin")) {
+			continue
+		}
 		startedAt, err := time.Parse(time.RFC3339, act.StartedAt)
 		if err != nil {
 			continue
@@ -179,7 +185,7 @@ func (s *Service) SyncGarminForUser(ctx context.Context, userID string, days int
 		return &SyncGarminResult{Status: "mfa_required"}, nil
 	}
 
-	res, err := s.persistGarminPayload(ctx, userID, workerResp)
+	res, err := s.persistGarminPayload(ctx, userID, workerResp, secrets.SyncSources)
 	if err != nil {
 		s.repo.MarkGarminSyncResult(ctx, userID, false, err)
 		return nil, err
@@ -200,7 +206,12 @@ func (s *Service) SubmitGarminMFA(ctx context.Context, userID, mfaCode string) (
 		return nil, err
 	}
 
-	res, err := s.persistGarminPayload(ctx, userID, workerResp)
+	secrets, _ := s.repo.GetIntegrationSecrets(ctx, userID)
+	sources := ResolveSyncSources(nil, true, true, true, true)
+	if secrets != nil {
+		sources = secrets.SyncSources
+	}
+	res, err := s.persistGarminPayload(ctx, userID, workerResp, sources)
 	if err != nil {
 		s.repo.MarkGarminSyncResult(ctx, userID, false, err)
 		return nil, err
@@ -403,7 +414,7 @@ func (s *Service) syncEnabledProviders(ctx context.Context, userID string, days 
 		Providers: make([]SyncProviderSummary, 0, 3),
 	}
 
-	if secrets.HevyEnabled && secrets.HevyAPIKeyEnc != "" {
+	if secrets.SyncSources.HasStrengthSource("hevy") && secrets.HevyAPIKeyEnc != "" {
 		res, syncErr := s.SyncHevyForUser(ctx, userID, days)
 		if syncErr != nil {
 			log.Printf("syncEnabledProviders Hevy error per usuari %s: %v", userID, syncErr)
@@ -426,7 +437,7 @@ func (s *Service) syncEnabledProviders(ctx context.Context, userID string, days 
 		}
 	}
 
-	if secrets.GarminEnabled && secrets.GarminEmail != "" && secrets.GarminPasswordEnc != "" {
+	if secrets.SyncSources.ProviderEnabled("garmin") && secrets.GarminEmail != "" && secrets.GarminPasswordEnc != "" {
 		res, syncErr := s.SyncGarminForUser(ctx, userID, days)
 		if syncErr != nil {
 			log.Printf("syncEnabledProviders Garmin error per usuari %s: %v", userID, syncErr)
@@ -458,7 +469,7 @@ func (s *Service) syncEnabledProviders(ctx context.Context, userID string, days 
 		}
 	}
 
-	if secrets.CorosEnabled && secrets.CorosAccessTokenEnc != "" {
+	if secrets.SyncSources.ProviderEnabled("coros") && secrets.CorosAccessTokenEnc != "" {
 		corosDays := days
 		if corosDays < 7 {
 			corosDays = 7
@@ -487,7 +498,7 @@ func (s *Service) syncEnabledProviders(ctx context.Context, userID string, days 
 		}
 	}
 
-	if secrets.HealthConnectEnabled && secrets.HealthIngestTokenHash != "" {
+	if secrets.SyncSources.ProviderEnabled("health_connect") && secrets.HealthIngestTokenHash != "" {
 		if secrets.HealthIngestLastSyncAt != nil {
 			out.Notes = append(out.Notes, fmt.Sprintf("Health Connect / Apple actiu (última ingesta: %s)", secrets.HealthIngestLastSyncAt.Format("02/01 15:04")))
 		} else {

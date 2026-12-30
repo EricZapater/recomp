@@ -41,15 +41,16 @@ type UpdateSettingsInput struct {
 
 // UpdateIntegrationsInput updates encrypted API keys, credentials, and per-provider sync toggles.
 type UpdateIntegrationsInput struct {
-	HevyAPIKey           *string `json:"hevy_api_key"`
-	ClearHevy            bool    `json:"clear_hevy"`
-	GarminEmail          *string `json:"garmin_email"`
-	GarminPassword       *string `json:"garmin_password"`
-	ClearGarmin          bool    `json:"clear_garmin"`
-	HevyEnabled          *bool   `json:"hevy_enabled"`
-	GarminEnabled        *bool   `json:"garmin_enabled"`
-	CorosEnabled         *bool   `json:"coros_enabled"`
-	HealthConnectEnabled *bool   `json:"health_connect_enabled"`
+	HevyAPIKey           *string      `json:"hevy_api_key"`
+	ClearHevy            bool         `json:"clear_hevy"`
+	GarminEmail          *string      `json:"garmin_email"`
+	GarminPassword       *string      `json:"garmin_password"`
+	ClearGarmin          bool         `json:"clear_garmin"`
+	HevyEnabled          *bool        `json:"hevy_enabled"`
+	GarminEnabled        *bool        `json:"garmin_enabled"`
+	CorosEnabled         *bool        `json:"coros_enabled"`
+	HealthConnectEnabled *bool        `json:"health_connect_enabled"`
+	SyncSources          *SyncSources `json:"sync_sources"`
 }
 
 // Service validates and coordinates settings and integration updates.
@@ -258,5 +259,6 @@ func (s *Service) UpdateIntegrations(ctx context.Context, userID string, in Upda
 		GarminEnabled:        in.GarminEnabled,
 		CorosEnabled:         in.CorosEnabled,
 		HealthConnectEnabled: in.HealthConnectEnabled,
+		SyncSources:          in.SyncSources,
 	})
 }

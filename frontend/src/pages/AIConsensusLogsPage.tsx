@@ -304,13 +304,38 @@ export function AIConsensusLogsPage() {
                   <div className="mt-3 space-y-3 border-t border-slate-800 pt-3">
                     {usdaMeta && (
                       <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-[11px] text-slate-300">
-                        <span className="font-semibold text-emerald-300">
-                          USDA validat: {usdaMeta.validated_items}/{usdaMeta.total_items}
-                        </span>
-                        {usdaMeta.fallback_items > 0 && (
-                          <span className="ml-2 text-amber-300">
-                            ({usdaMeta.fallback_items} estimats IA)
-                          </span>
+                        {((usdaMeta.bedca_items ?? 0) + (usdaMeta.local_custom_items ?? 0) + (usdaMeta.usda_items ?? 0) + (usdaMeta.ai_inferred_items ?? 0)) > 0 ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-emerald-300">
+                              BEDCA: {usdaMeta.bedca_items ?? 0}
+                            </span>
+                            {(usdaMeta.local_custom_items ?? 0) > 0 && (
+                              <span className="font-semibold text-violet-300">
+                                Propis: {usdaMeta.local_custom_items}
+                              </span>
+                            )}
+                            {(usdaMeta.usda_items ?? 0) > 0 && (
+                              <span className="font-semibold text-sky-300">
+                                USDA: {usdaMeta.usda_items}
+                              </span>
+                            )}
+                            {(usdaMeta.ai_inferred_items ?? 0) > 0 && (
+                              <span className="font-semibold text-amber-300">
+                                Inferit IA: {usdaMeta.ai_inferred_items}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <>
+                            <span className="font-semibold text-emerald-300">
+                              USDA validat: {usdaMeta.validated_items}/{usdaMeta.total_items}
+                            </span>
+                            {usdaMeta.fallback_items > 0 && (
+                              <span className="ml-2 text-amber-300">
+                                ({usdaMeta.fallback_items} estimats IA)
+                              </span>
+                            )}
+                          </>
                         )}
                         {usdaMeta.warning && (
                           <p className="mt-1 text-amber-200">Avís: {usdaMeta.warning}</p>

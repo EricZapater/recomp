@@ -347,12 +347,30 @@ func scanCarb(s scanner) (CarbEquivalent, error) {
 
 // --- Meals ---
 
+func extractAnalysisItems(raw []byte) []MealAnalysisItem {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var trace struct {
+		Analysis struct {
+			Items []MealAnalysisItem `json:"items"`
+		} `json:"analysis"`
+	}
+	if err := json.Unmarshal(raw, &trace); err != nil {
+		return nil
+	}
+	if len(trace.Analysis.Items) == 0 {
+		return nil
+	}
+	return trace.Analysis.Items
+}
+
 func (r *Repository) ListMealsByRange(ctx context.Context, userID string, start, end time.Time) ([]Meal, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, user_id::text, eaten_at, meal_type, template_id, user_description, photo_key,
 		       kcal, protein_g, carbs_g, fat_g, is_verified,
 		       analysis_status, analysis_error, analysis_attempts, analysis_log_id,
-		       created_at, updated_at
+		       ai_raw_json, created_at, updated_at
 		FROM meals
 		WHERE user_id = $1 AND eaten_at >= $2 AND eaten_at < $3
 		ORDER BY eaten_at ASC, id ASC`,
@@ -365,10 +383,37 @@ func (r *Repository) ListMealsByRange(ctx context.Context, userID string, start,
 
 	items := make([]Meal, 0)
 	for rows.Next() {
-		m, err := scanMeal(rows)
-		if err != nil {
+		var m Meal
+		var tplID, logID sql.NullInt64
+		var desc, photoKey, analysisErr sql.NullString
+		var aiRaw []byte
+		if err := rows.Scan(
+			&m.ID, &m.UserID, &m.EatenAt, &m.MealType, &tplID, &desc, &photoKey,
+			&m.Kcal, &m.ProteinG, &m.CarbsG, &m.FatG, &m.IsVerified,
+			&m.AnalysisStatus, &analysisErr, &m.AnalysisAttempts, &logID,
+			&aiRaw, &m.CreatedAt, &m.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
+		if tplID.Valid {
+			m.TemplateID = &tplID.Int64
+		}
+		if desc.Valid {
+			m.UserDescription = &desc.String
+		}
+		if photoKey.Valid && photoKey.String != "" {
+			m.PhotoKey = &photoKey.String
+		}
+		if m.AnalysisStatus == "" {
+			m.AnalysisStatus = MealAnalysisCompleted
+		}
+		if analysisErr.Valid && analysisErr.String != "" {
+			m.AnalysisError = &analysisErr.String
+		}
+		if logID.Valid && logID.Int64 > 0 {
+			m.AnalysisLogID = &logID.Int64
+		}
+		m.AnalysisItems = extractAnalysisItems(aiRaw)
 		items = append(items, m)
 	}
 	return items, rows.Err()
@@ -473,21 +518,51 @@ func (r *Repository) UpdateMeal(ctx context.Context, m Meal) (*Meal, error) {
 }
 
 func (r *Repository) GetMeal(ctx context.Context, userID string, id int64) (*Meal, error) {
-	row := r.db.QueryRowContext(ctx, `
+	var m Meal
+	var tplID, logID sql.NullInt64
+	var desc, photoKey, analysisErr sql.NullString
+	var aiRaw []byte
+	err := r.db.QueryRowContext(ctx, `
 		SELECT id, user_id::text, eaten_at, meal_type, template_id, user_description, photo_key,
 		       kcal, protein_g, carbs_g, fat_g, is_verified,
 		       analysis_status, analysis_error, analysis_attempts, analysis_log_id,
-		       created_at, updated_at
+		       ai_raw_json, created_at, updated_at
 		FROM meals
 		WHERE user_id = $1 AND id = $2`,
 		userID, id,
+	).Scan(
+		&m.ID, &m.UserID, &m.EatenAt, &m.MealType, &tplID, &desc, &photoKey,
+		&m.Kcal, &m.ProteinG, &m.CarbsG, &m.FatG, &m.IsVerified,
+		&m.AnalysisStatus, &analysisErr, &m.AnalysisAttempts, &logID,
+		&aiRaw, &m.CreatedAt, &m.UpdatedAt,
 	)
-	m, err := scanMeal(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrMealNotFound
 	}
 	if err != nil {
 		return nil, err
+	}
+	if tplID.Valid {
+		m.TemplateID = &tplID.Int64
+	}
+	if desc.Valid {
+		m.UserDescription = &desc.String
+	}
+	if photoKey.Valid && photoKey.String != "" {
+		m.PhotoKey = &photoKey.String
+	}
+	if m.AnalysisStatus == "" {
+		m.AnalysisStatus = MealAnalysisCompleted
+	}
+	if analysisErr.Valid && analysisErr.String != "" {
+		m.AnalysisError = &analysisErr.String
+	}
+	if logID.Valid && logID.Int64 > 0 {
+		m.AnalysisLogID = &logID.Int64
+	}
+	if len(aiRaw) > 0 && string(aiRaw) != "null" {
+		m.AIRawJSON = json.RawMessage(aiRaw)
+		m.AnalysisItems = extractAnalysisItems(aiRaw)
 	}
 	return &m, nil
 }

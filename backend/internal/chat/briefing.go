@@ -145,7 +145,6 @@ func (s *Service) GenerateMorningBriefing(
 		},
 	}
 	if tDash, tErr := s.toolExec.dashboardSvc.GetDashboard(ctx, userID, todayDate); tErr == nil {
-		todayData["plan"] = tDash.TodayPlan
 		todayData["targets"] = tDash.Targets
 		todayData["weekly_adherence"] = tDash.Weekly
 	} else {

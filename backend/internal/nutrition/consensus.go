@@ -32,6 +32,7 @@ func sanitizeCompositionProposal(p *MealCompositionProposal) {
 		if name == "" || it.EstimatedGrams <= 0 {
 			continue
 		}
+		bedcaQ := strings.TrimSpace(it.BEDCAQuery)
 		q := strings.TrimSpace(it.USDAQuery)
 		if q == "" {
 			q = name
@@ -50,6 +51,7 @@ func sanitizeCompositionProposal(p *MealCompositionProposal) {
 		}
 		cleaned = append(cleaned, MealCompositionItem{
 			Name:           name,
+			BEDCAQuery:     bedcaQ,
 			USDAQuery:      q,
 			EstimatedGrams: it.EstimatedGrams,
 			Kcal:           it.Kcal,
@@ -237,12 +239,17 @@ func reconcileProposals(primary, secondary MealCompositionProposal) MealComposit
 	for i, pa := range primary.Items {
 		if j, ok := matches[i]; ok {
 			pb := secondary.Items[j]
+			bedcaQ := strings.TrimSpace(pa.BEDCAQuery)
+			if bedcaQ == "" {
+				bedcaQ = strings.TrimSpace(pb.BEDCAQuery)
+			}
 			query := strings.TrimSpace(pa.USDAQuery)
 			if query == "" {
 				query = strings.TrimSpace(pb.USDAQuery)
 			}
 			items = append(items, MealCompositionItem{
 				Name:           pa.Name,
+				BEDCAQuery:     bedcaQ,
 				USDAQuery:      query,
 				EstimatedGrams: int(math.Round(float64(pa.EstimatedGrams+pb.EstimatedGrams) / 2.0)),
 				Kcal:           int(math.Round(float64(pa.Kcal+pb.Kcal) / 2.0)),

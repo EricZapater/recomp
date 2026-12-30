@@ -7,6 +7,7 @@ import {
   deleteCarbEquivalent,
   deleteMeal,
   deleteMealTemplate,
+  dismissMealFoodSuggestion,
   listCarbEquivalents,
   listMealsByDate,
   listMealTemplates,
@@ -140,7 +141,7 @@ export function MealsPage() {
     await loadDayData(selectedDate);
     setFeedback({
       type: 'ok',
-      text: "Àpat registrat! S'està analitzant amb IA i USDA en segon pla...",
+      text: "Àpat registrat! S'està analitzant amb IA i BBDD BEDCA en segon pla...",
     });
   };
 
@@ -151,12 +152,31 @@ export function MealsPage() {
       await loadDayData(selectedDate);
       setFeedback({
         type: 'ok',
-        text: 'Reintentant anàlisi IA i USDA en segon pla...',
+        text: 'Reintentant anàlisi IA i BBDD BEDCA en segon pla...',
       });
     } catch (err) {
       setFeedback({
         type: 'err',
         text: err instanceof Error ? err.message : "No s'ha pogut reintentar l'anàlisi",
+      });
+    }
+  };
+
+  const handleFoodSaved = async () => {
+    setFeedback(null);
+    await loadDayData(selectedDate);
+    setFeedback({ type: 'ok', text: 'Aliment afegit a la BBDD local.' });
+  };
+
+  const handleDismissFoodSuggestion = async (mealId: number, itemIndex: number) => {
+    setFeedback(null);
+    try {
+      await dismissMealFoodSuggestion(mealId, itemIndex);
+      await loadDayData(selectedDate);
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : "No s'ha pogut descartar la suggerència",
       });
     }
   };
@@ -335,6 +355,8 @@ export function MealsPage() {
           onRetryMealAnalysis={handleRetryMealAnalysis}
           onUpdateMeal={handleUpdateMeal}
           onDeleteMeal={handleDeleteMeal}
+          onFoodSaved={handleFoodSaved}
+          onDismissFoodSuggestion={handleDismissFoodSuggestion}
           onSwitchToTemplates={() => setTab('plan')}
         />
       ) : (

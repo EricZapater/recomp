@@ -758,14 +758,25 @@ func ParseHealthConnectCSV(raw []byte) (*HealthIngestBundle, error) {
 
 func (s *Service) persistHealthBundle(ctx context.Context, userID string, bundle *HealthIngestBundle) (*HealthIngestResult, error) {
 	res := &HealthIngestResult{}
-	for _, d := range bundle.Daily {
-		if err := s.repo.UpsertDailyActivity(ctx, userID, d); err != nil {
-			s.repo.MarkHealthIngestSyncResult(ctx, userID, err)
-			return nil, err
+	secrets, _ := s.repo.GetIntegrationSecrets(ctx, userID)
+	sources := ResolveSyncSources(nil, true, true, true, true)
+	if secrets != nil {
+		sources = secrets.SyncSources
+	}
+	if sources.HasDailyActivitySource("health_connect") {
+		for _, d := range bundle.Daily {
+			if err := s.repo.UpsertDailyActivity(ctx, userID, d); err != nil {
+				s.repo.MarkHealthIngestSyncResult(ctx, userID, err)
+				return nil, err
+			}
+			res.DailySynced++
 		}
-		res.DailySynced++
 	}
 	for _, w := range bundle.Workouts {
+		isStr := IsWearableStrengthType(w.ActivityType)
+		if (isStr && !sources.HasStrengthSource("health_connect")) || (!isStr && !sources.HasCardioSource("health_connect")) {
+			continue
+		}
 		merged, err := s.repo.UpsertWearableWorkoutWithFusion(
 			ctx, userID, "health_connect", w.ExternalID, w.ActivityType, w.Title,
 			w.StartedAt, w.EndedAt, w.DurationMinutes, w.AvgHR, w.CaloriesBurned, w.RawPayload,

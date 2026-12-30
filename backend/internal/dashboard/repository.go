@@ -192,11 +192,14 @@ func (r *Repository) GetWeeklyAdherence(
 		w.AvgProteinG = math.Round((totalProtein/float64(w.DaysLoggedMeals))*10) / 10
 	}
 
-	// 2. Strength & cardio sessions in the week
+	// 2. Strength & cardio sessions in the week (distinct sessions filtered by configured sync sources)
+	sources := workouts.LoadUserSyncSources(ctx, r.db, userID)
+	strengthFilter := workouts.BuildWorkoutSourceSQLFilter(sources.Strength)
+	cardioFilter := workouts.BuildWorkoutSourceSQLFilter(sources.Cardio)
 	if err := r.db.QueryRowContext(ctx, `
 		SELECT
-			COALESCE(SUM(CASE WHEN `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int,
-			COALESCE(SUM(CASE WHEN NOT `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int
+			COALESCE(SUM(CASE WHEN `+workouts.SQLIsStrengthCondition+` AND `+strengthFilter+` THEN 1 ELSE 0 END), 0)::int,
+			COALESCE(SUM(CASE WHEN NOT `+workouts.SQLIsStrengthCondition+` AND `+cardioFilter+` THEN 1 ELSE 0 END), 0)::int
 		FROM workouts
 		WHERE user_id = $1
 		  AND started_at >= $2 AND started_at < $3`,

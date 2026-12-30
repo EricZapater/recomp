@@ -45,6 +45,9 @@ func main() {
 	if err := db.AutoMigrate(ctx, conn, migrationsDir); err != nil {
 		log.Fatalf("Error aplicant migracions SQL: %v", err)
 	}
+	if _, err := nutrition.SeedBEDCAFoods(ctx, conn, cfg.AssetsDir); err != nil {
+		log.Printf("Avís: error fent seed de BEDCA: %v", err)
+	}
 
 	cipher := crypto.NewCipher(cfg.EncryptionKey)
 	st := storage.NewStorage(cfg)
@@ -202,6 +205,10 @@ func main() {
 			protected.POST("/meals/quick-log", nutritionHandler.QuickLogMeal)
 			protected.POST("/meals/analyze", nutritionHandler.AnalyzeMeal)
 			protected.POST("/meals/:id/analyze", nutritionHandler.TriggerMealAnalysis)
+			protected.POST("/meals/:id/items/:index/dismiss-food", nutritionHandler.DismissFoodSuggestion)
+			protected.GET("/foods", nutritionHandler.ListFoods)
+			protected.POST("/foods", nutritionHandler.CreateFood)
+			protected.DELETE("/foods/:id", nutritionHandler.DeleteFood)
 			protected.POST("/nutrition/import-plan/parse", nutritionHandler.ParseNutritionPlan)
 			protected.POST("/nutrition/import-plan/apply", nutritionHandler.ApplyNutritionPlan)
 			protected.POST("/meals", nutritionHandler.CreateMeal)

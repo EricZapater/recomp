@@ -590,13 +590,16 @@ func (r *Repository) LoadDayData(ctx context.Context, userID, dateStr, tz string
 		return d, err
 	}
 
-	// 3. Workouts (strength vs cardio + volume PR check)
+	// 3. Workouts (strength vs cardio + volume PR check, filtered by configured sync sources)
+	sources := workouts.LoadUserSyncSources(ctx, r.db, userID)
+	strengthFilter := workouts.BuildWorkoutSourceSQLFilter(sources.Strength)
+	cardioFilter := workouts.BuildWorkoutSourceSQLFilter(sources.Cardio)
 	var maxVol sql.NullFloat64
 	if err := r.db.QueryRowContext(ctx, `
 		SELECT
-			COALESCE(SUM(CASE WHEN `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int,
-			COALESCE(SUM(CASE WHEN NOT `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int,
-			MAX(CASE WHEN `+workouts.SQLIsStrengthCondition+` THEN total_volume_kg ELSE NULL END)::float8
+			COALESCE(SUM(CASE WHEN `+workouts.SQLIsStrengthCondition+` AND `+strengthFilter+` THEN 1 ELSE 0 END), 0)::int,
+			COALESCE(SUM(CASE WHEN NOT `+workouts.SQLIsStrengthCondition+` AND `+cardioFilter+` THEN 1 ELSE 0 END), 0)::int,
+			MAX(CASE WHEN `+workouts.SQLIsStrengthCondition+` AND `+strengthFilter+` THEN total_volume_kg ELSE NULL END)::float8
 		FROM workouts
 		WHERE user_id = $1::uuid AND started_at >= $2 AND started_at < $3`,
 		userID, dayStart.UTC(), dayEnd.UTC(),
@@ -610,7 +613,7 @@ func (r *Repository) LoadDayData(ctx context.Context, userID, dateStr, tz string
 			SELECT MAX(total_volume_kg)::float8
 			FROM workouts
 			WHERE user_id = $1::uuid AND started_at < $2
-			  AND `+workouts.SQLIsStrengthCondition,
+			  AND `+workouts.SQLIsStrengthCondition+` AND `+strengthFilter,
 			userID, dayStart.UTC(),
 		).Scan(&priorVol); err == nil && priorVol.Valid {
 			d.PriorMaxVolumeKG = priorVol.Float64
@@ -715,11 +718,14 @@ func (r *Repository) LoadWeeklyProgressCounts(
 		return counts, err
 	}
 
-	// Strength & cardio sessions this week
+	// Strength & cardio sessions this week (filtered by configured sync sources)
+	sources := workouts.LoadUserSyncSources(ctx, r.db, userID)
+	strengthFilter := workouts.BuildWorkoutSourceSQLFilter(sources.Strength)
+	cardioFilter := workouts.BuildWorkoutSourceSQLFilter(sources.Cardio)
 	if err := r.db.QueryRowContext(ctx, `
 		SELECT
-			COALESCE(SUM(CASE WHEN `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int,
-			COALESCE(SUM(CASE WHEN NOT `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int
+			COALESCE(SUM(CASE WHEN `+workouts.SQLIsStrengthCondition+` AND `+strengthFilter+` THEN 1 ELSE 0 END), 0)::int,
+			COALESCE(SUM(CASE WHEN NOT `+workouts.SQLIsStrengthCondition+` AND `+cardioFilter+` THEN 1 ELSE 0 END), 0)::int
 		FROM workouts
 		WHERE user_id = $1::uuid
 		  AND started_at >= $2 AND started_at < $3`,
@@ -759,10 +765,13 @@ func (r *Repository) LoadAchievementStats(
 		userID,
 	).Scan(&stats.TotalMealsLogged)
 
+	sources := workouts.LoadUserSyncSources(ctx, r.db, userID)
+	strengthFilter := workouts.BuildWorkoutSourceSQLFilter(sources.Strength)
+	cardioFilter := workouts.BuildWorkoutSourceSQLFilter(sources.Cardio)
 	_ = r.db.QueryRowContext(ctx, `
 		SELECT
-			COALESCE(SUM(CASE WHEN `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int,
-			COALESCE(SUM(CASE WHEN NOT `+workouts.SQLIsStrengthCondition+` THEN 1 ELSE 0 END), 0)::int
+			COALESCE(SUM(CASE WHEN `+workouts.SQLIsStrengthCondition+` AND `+strengthFilter+` THEN 1 ELSE 0 END), 0)::int,
+			COALESCE(SUM(CASE WHEN NOT `+workouts.SQLIsStrengthCondition+` AND `+cardioFilter+` THEN 1 ELSE 0 END), 0)::int
 		FROM workouts
 		WHERE user_id = $1::uuid
 		  AND started_at >= $2 AND started_at < $3`,
