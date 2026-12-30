@@ -1,125 +1,130 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
-  Award,
-  CheckCircle2,
+  Backpack,
+  BookOpen,
+  Check,
   Coins,
+  Compass,
+  Crown,
+  Dices,
   Flame,
-  Gift,
-  Medal,
-  Plus,
-  RefreshCw,
+  Heart,
+  Loader2,
+  Lock,
+  MapPin,
+  Pencil,
+  ScrollText,
   Shield,
+  Skull,
   Sparkles,
-  Target,
-  Trash2,
-  Trophy,
+  Swords,
+  Tent,
   Users,
+  X,
 } from 'lucide-react';
-import {
-  activateFlexDay,
-  createReward,
-  deleteReward,
-  fetchGamificationOverview,
-  fetchLeaderboard,
-  recalculateGamification,
-  redeemReward,
-  updateLeaderboardPrefs,
-} from '../api/gamification';
-import {
-  loadAvatarAppearance,
-  saveAvatarAppearance,
-  type AvatarAppearance,
-} from '../components/gamification/avatarEvolution';
-import { RpgHeroCard } from '../components/gamification/RpgHeroCard';
-import { StatsRadarChart } from '../components/gamification/StatsRadarChart';
-import { useAuthStore } from '../store/authStore';
-import type { GamificationOverview, LeaderboardResponse, LedgerEntry, Reward } from '../types/api';
+import { fetchRPGState, playRPGTurn, updateRPGHero } from '../api/gamification';
+import type { RPGOption, RPGStateResponse } from '../types/api';
 
-type TabKey = 'overview' | 'missions' | 'shop' | 'ranking' | 'ledger';
+type RPGTab = 'adventure' | 'company' | 'chronicle';
 
-const STAT_META = [
-  { key: 'str', code: 'STR', label: 'Força', barClass: 'bg-rose-400', badgeClass: 'text-rose-300' },
-  { key: 'end', code: 'END', label: 'Resistència', barClass: 'bg-sky-400', badgeClass: 'text-sky-300' },
-  { key: 'vit', code: 'VIT', label: 'Forma / Disciplina', barClass: 'bg-emerald-400', badgeClass: 'text-emerald-300' },
-  { key: 'rec', code: 'REC', label: 'Recuperació', barClass: 'bg-violet-400', badgeClass: 'text-violet-300' },
-  { key: 'int', code: 'INT', label: 'Intel·ligència', barClass: 'bg-amber-400', badgeClass: 'text-amber-300' },
-] as const;
+const SCENE_META: Record<string, { label: string; className: string; icon: typeof Compass }> = {
+  exploration: {
+    label: 'Exploració',
+    className: 'bg-sky-500/15 text-sky-300 ring-sky-500/30',
+    icon: Compass,
+  },
+  council: {
+    label: 'Consell',
+    className: 'bg-amber-500/15 text-amber-300 ring-amber-500/30',
+    icon: Crown,
+  },
+  combat: {
+    label: 'Combat',
+    className: 'bg-rose-500/15 text-rose-300 ring-rose-500/30',
+    icon: Swords,
+  },
+  camp: {
+    label: 'Campament',
+    className: 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30',
+    icon: Tent,
+  },
+  boss: {
+    label: 'Boss de Capítol',
+    className: 'bg-purple-500/20 text-purple-200 ring-purple-400/40',
+    icon: Skull,
+  },
+};
 
-function formatSigned(val: number, suffix = ''): string {
-  if (val > 0) return `+${val}${suffix}`;
-  return `${val}${suffix}`;
+const RISK_META: Record<string, { label: string; className: string }> = {
+  low: { label: 'Risc baix', className: 'text-emerald-300 bg-emerald-500/10 ring-emerald-500/25' },
+  medium: { label: 'Risc mitjà', className: 'text-amber-300 bg-amber-500/10 ring-amber-500/25' },
+  high: { label: 'Risc alt', className: 'text-rose-300 bg-rose-500/10 ring-rose-500/25' },
+};
+
+const STAT_LABELS: Record<string, string> = {
+  STR: 'Força',
+  END: 'Resist.',
+  VIT: 'Vital.',
+  REC: 'Recup.',
+  INT: 'Estrat.',
+};
+
+const FACTION_NAMES: Record<string, string> = {
+  wolf_clan: 'Llop de Gel',
+  golden_crow: "Corb d'Or",
+  silver_lance: "Llança d'Argent",
+};
+
+function standingColor(rep: number): string {
+  if (rep >= 85) return 'text-emerald-300';
+  if (rep >= 65) return 'text-sky-300';
+  if (rep >= 45) return 'text-slate-300';
+  if (rep >= 30) return 'text-amber-300';
+  return 'text-rose-300';
 }
 
-function ledgerStatBadges(e: LedgerEntry): { label: string; positive: boolean }[] {
-  const out: { label: string; positive: boolean }[] = [];
-  if (e.xp_delta !== 0) out.push({ label: `${formatSigned(e.xp_delta, ' XP')}`, positive: e.xp_delta > 0 });
-  if (e.rc_delta !== 0) out.push({ label: `${formatSigned(e.rc_delta, ' RC')}`, positive: e.rc_delta > 0 });
-  if (e.str_delta !== 0) out.push({ label: `${formatSigned(e.str_delta, ' STR')}`, positive: e.str_delta > 0 });
-  if (e.end_delta !== 0) out.push({ label: `${formatSigned(e.end_delta, ' END')}`, positive: e.end_delta > 0 });
-  if (e.vit_delta !== 0) out.push({ label: `${formatSigned(e.vit_delta, ' VIT')}`, positive: e.vit_delta > 0 });
-  if (e.rec_delta !== 0) out.push({ label: `${formatSigned(e.rec_delta, ' REC')}`, positive: e.rec_delta > 0 });
-  if (e.int_delta !== 0) out.push({ label: `${formatSigned(e.int_delta, ' INT')}`, positive: e.int_delta > 0 });
-  return out;
+function barColor(rep: number): string {
+  if (rep >= 85) return 'bg-emerald-400';
+  if (rep >= 65) return 'bg-sky-400';
+  if (rep >= 45) return 'bg-amber-300/80';
+  if (rep >= 30) return 'bg-orange-400';
+  return 'bg-rose-500';
 }
 
 export function GamificationPage() {
-  const user = useAuthStore((s) => s.user);
-  const [tab, setTab] = useState<TabKey>('overview');
-  const [appearance, setAppearance] = useState<AvatarAppearance>(() => loadAvatarAppearance(user?.id));
-  const [data, setData] = useState<GamificationOverview | null>(null);
+  const [state, setState] = useState<RPGStateResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<RPGTab>('adventure');
+  const [playingId, setPlayingId] = useState<string | null>(null);
 
-  // New custom reward form
-  const [showNewReward, setShowNewReward] = useState(false);
-  const [rwTitle, setRwTitle] = useState('');
-  const [rwDesc, setRwDesc] = useState('');
-  const [rwCost, setRwCost] = useState('150');
-  const [rwFlex, setRwFlex] = useState(false);
+  const [editingHero, setEditingHero] = useState(false);
+  const [heroNameInput, setHeroNameInput] = useState('');
+  const [heroTitleInput, setHeroTitleInput] = useState('');
+  const [savingHero, setSavingHero] = useState(false);
 
-  // Leaderboard state
-  const [leaderboard, setLeaderboard] = useState<LeaderboardResponse | null>(null);
-  const [lbMode, setLbMode] = useState<'weekly' | 'global'>('weekly');
-  const [lbOptIn, setLbOptIn] = useState(false);
-  const [lbAlias, setLbAlias] = useState('');
-  const [lbLoading, setLbLoading] = useState(false);
-
-  const load = useCallback(async () => {
-    const res = await fetchGamificationOverview();
-    setData(res);
+  const loadState = useCallback(async () => {
+    setError(null);
+    const res = await fetchRPGState();
+    setState(res);
+    setHeroNameInput(res.campaign.hero_name);
+    setHeroTitleInput(res.campaign.hero_title);
   }, []);
-
-  const loadLeaderboard = useCallback(async () => {
-    setLbLoading(true);
-    try {
-      const lb = await fetchLeaderboard();
-      setLeaderboard(lb);
-      setLbOptIn(lb.opted_in);
-      setLbAlias(lb.alias);
-    } finally {
-      setLbLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    setAppearance(loadAvatarAppearance(user?.id));
-  }, [user?.id]);
-
-  const handleAppearanceChange = (next: AvatarAppearance) => {
-    setAppearance(next);
-    saveAvatarAppearance(user?.id, next);
-  };
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    load()
+    fetchRPGState()
+      .then((res) => {
+        if (!active) return;
+        setState(res);
+        setHeroNameInput(res.campaign.hero_name);
+        setHeroTitleInput(res.campaign.hero_title);
+      })
       .catch((err) => {
-        if (active) {
-          setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error carregant RPG' });
-        }
+        if (!active) return;
+        setError(err instanceof Error ? err.message : "No s'ha pogut carregar l'aventura RPG");
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -127,829 +132,734 @@ export function GamificationPage() {
     return () => {
       active = false;
     };
-  }, [load]);
+  }, []);
 
-  useEffect(() => {
-    if (tab === 'ranking' && !leaderboard && !lbLoading) {
-      void loadLeaderboard().catch((err) => {
-        setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error carregant rànquing' });
-      });
+  const handlePlayOption = async (opt: RPGOption) => {
+    if (opt.locked || playingId) return;
+    setPlayingId(opt.id);
+    setError(null);
+    try {
+      const updated = await playRPGTurn(opt.id);
+      setState(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No s\'ha pogut resoldre la jugada');
+    } finally {
+      setPlayingId(null);
     }
-  }, [tab, leaderboard, lbLoading, loadLeaderboard]);
+  };
 
-  const handleSaveLeaderboardPrefs = async (e: FormEvent) => {
+  const handleSaveHero = async (e: FormEvent) => {
     e.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    setFeedback(null);
+    if (!heroNameInput.trim()) return;
+    setSavingHero(true);
+    setError(null);
     try {
-      const updated = await updateLeaderboardPrefs(lbOptIn, lbAlias.trim());
-      setLeaderboard(updated);
-      setLbOptIn(updated.opted_in);
-      setLbAlias(updated.alias);
-      setFeedback({
-        type: 'ok',
-        text: updated.opted_in
-          ? 'Ja participes al rànquing RPG!'
-          : 'Has sortit del rànquing RPG públic.',
-      });
+      await updateRPGHero(heroNameInput.trim(), heroTitleInput.trim());
+      await loadState();
+      setEditingHero(false);
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error desant preferències' });
+      setError(err instanceof Error ? err.message : "No s'ha pogut actualitzar l'heroi");
     } finally {
-      setBusy(false);
+      setSavingHero(false);
     }
   };
 
-  const handleActivateShield = async () => {
-    if (!data || busy) return;
-    if (!window.confirm('Vols gastar 1 Escut per activar un Dia Flexible avui?')) return;
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const updated = await activateFlexDay();
-      setData(updated);
-      setFeedback({ type: 'ok', text: 'Dia Flexible activat per avui! Sense penalitzacions a Forma/Disciplina.' });
-    } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'No s\'ha pogut activar l\'Escut' });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRecalculate = async () => {
-    if (busy) return;
-    if (!window.confirm('Vols recalcular tot el teu històric RPG des del primer registre?')) return;
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const updated = await recalculateGamification();
-      setData(updated);
-      setFeedback({ type: 'ok', text: 'Històric RPG recalculat amb totes les dades reals.' });
-    } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error recalculant històric' });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleCreateReward = async (e: FormEvent) => {
-    e.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    setFeedback(null);
-    try {
-      await createReward({
-        title: rwTitle.trim(),
-        description: rwDesc.trim(),
-        cost_rc: Number(rwCost) || 100,
-        grants_flex_day: rwFlex,
-        icon: rwFlex ? 'utensils' : 'gift',
-      });
-      await load();
-      setRwTitle('');
-      setRwDesc('');
-      setRwCost('150');
-      setRwFlex(false);
-      setShowNewReward(false);
-      setFeedback({ type: 'ok', text: 'Recompensa afegida a la botiga.' });
-    } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error creant recompensa' });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRedeem = async (rw: Reward) => {
-    if (busy) return;
-    if (!window.confirm(`Bescanviar "${rw.title}" per ${rw.cost_rc} RC?`)) return;
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const updated = await redeemReward(rw.id);
-      setData(updated);
-      setFeedback({
-        type: 'ok',
-        text: rw.grants_flex_day
-          ? `Bescanviat "${rw.title}"! Dia Flexible activat per avui.`
-          : `Bescanviat "${rw.title}"! Gaudeix-ne.`,
-      });
-    } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'No s\'ha pogut bescanviar' });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleDeleteReward = async (rw: Reward) => {
-    if (busy) return;
-    if (!window.confirm(`Eliminar "${rw.title}" de la botiga?`)) return;
-    setBusy(true);
-    setFeedback(null);
-    try {
-      await deleteReward(rw.id);
-      await load();
-    } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error eliminant recompensa' });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (loading && !data) {
+  if (loading) {
     return (
       <div className="space-y-4">
-        <div className="h-40 animate-pulse rounded-2xl bg-slate-900" />
-        <div className="h-64 animate-pulse rounded-2xl bg-slate-900" />
+        <div className="h-36 animate-pulse rounded-2xl border border-slate-800 bg-slate-900/70" />
+        <div className="h-64 animate-pulse rounded-2xl border border-slate-800 bg-slate-900/70" />
       </div>
     );
   }
 
-  if (!data) {
+  if (!state) {
     return (
-      <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-200">
-        {feedback?.text ?? 'No s\'han pogut carregar les dades RPG.'}
+      <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-5 text-sm text-rose-100">
+        <p className="font-semibold">Error carregant la campanya RPG</p>
+        {error && <p className="mt-1 text-xs text-rose-200/90">{error}</p>}
+        <button
+          type="button"
+          onClick={() => void loadState()}
+          className="mt-3 min-h-[38px] rounded-xl bg-rose-500/20 px-3 text-xs font-semibold text-rose-100 hover:bg-rose-500/30"
+        >
+          Reintentar
+        </button>
       </div>
     );
   }
 
-  const { profile, level_progress, archetype, bottleneck, missions, achievements, rewards, ledger, today_preview, flex_day_today } = data;
-  const unlockedCount = achievements.filter((a) => a.unlocked).length;
+  const { campaign, profile, level, today_turn: turn, chapters, chronicle } = state;
+  const hpPct = Math.max(0, Math.min(100, Math.round((campaign.hp / Math.max(1, campaign.max_hp)) * 100)));
+  const currentChapter = chapters.find((ch) => ch.number === turn.chapter_number) ?? chapters[0];
+  const sceneMeta = SCENE_META[turn.scene_type] ?? SCENE_META.exploration;
+  const SceneIcon = sceneMeta.icon;
+  const isPlayed = Boolean(turn.played_at);
+
+  const statsRow = [
+    { key: 'STR', val: profile.str, color: 'text-rose-300' },
+    { key: 'END', val: profile.end, color: 'text-sky-300' },
+    { key: 'VIT', val: profile.vit, color: 'text-emerald-300' },
+    { key: 'REC', val: profile.rec, color: 'text-violet-300' },
+    { key: 'INT', val: profile.int, color: 'text-amber-300' },
+  ];
+
+  const narrativeParagraphs = turn.narrative
+    .split(/\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
 
   return (
     <div className="space-y-4">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Trophy className="h-5 w-5 text-emerald-400" aria-hidden="true" />
-          <h1 className="text-xl font-semibold text-white">Progrés RPG</h1>
-        </div>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void handleRecalculate()}
-          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 text-xs font-medium text-slate-300 transition hover:bg-slate-800 disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} aria-hidden="true" />
-          <span>Recalcular històric</span>
-        </button>
-      </div>
-
-      {feedback && (
-        <div
-          role="status"
-          className={`rounded-xl border px-4 py-2.5 text-xs ${
-            feedback.type === 'ok'
-              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
-              : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
-          }`}
-        >
-          {feedback.text}
-        </div>
-      )}
-
-      {/* Hero RPG Card */}
-      <section className="space-y-4 rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/30 p-5">
+      {/* Hero Banner */}
+      <section className="rounded-2xl border border-amber-500/25 bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/25 p-4 shadow-lg">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full bg-emerald-500 px-2.5 py-0.5 text-xs font-bold text-slate-950">
-                Nivell {level_progress.level} · {level_progress.rank}
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300 ring-1 ring-amber-500/30">
+                <Crown className="h-3 w-3" aria-hidden="true" />
+                Saga {campaign.saga_number} · Cap. {campaign.chapter_number}/4
               </span>
-              <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-xs font-semibold text-sky-300">
-                {archetype.name}
+              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300">
+                Niv. {level.level} · {level.rank}
               </span>
-              {archetype.hybrid_bonus && (
-                <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
-                  +15% XP Híbrid
-                </span>
-              )}
             </div>
-            <p className="mt-2 text-xs text-slate-300">{archetype.description}</p>
+
+            {editingHero ? (
+              <form onSubmit={handleSaveHero} className="mt-2.5 flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={heroNameInput}
+                  onChange={(e) => setHeroNameInput(e.target.value)}
+                  maxLength={40}
+                  required
+                  placeholder="Nom de l'heroi"
+                  className="min-h-[38px] flex-1 min-w-[140px] rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white"
+                />
+                <input
+                  type="text"
+                  value={heroTitleInput}
+                  onChange={(e) => setHeroTitleInput(e.target.value)}
+                  maxLength={50}
+                  placeholder="Títol"
+                  className="min-h-[38px] flex-1 min-w-[140px] rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs text-slate-200"
+                />
+                <button
+                  type="submit"
+                  disabled={savingHero}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                  aria-label="Desar nom"
+                >
+                  <Check className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingHero(false)}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-slate-950 text-slate-300"
+                  aria-label="Cancel·lar"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </form>
+            ) : (
+              <div className="mt-1.5 flex items-center gap-2">
+                <h1 className="truncate text-lg font-bold tracking-tight text-white">
+                  {campaign.hero_name}
+                </h1>
+                <button
+                  type="button"
+                  onClick={() => setEditingHero(true)}
+                  aria-label="Editar nom de l'heroi"
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-amber-300"
+                >
+                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+            {!editingHero && (
+              <p className="text-xs text-amber-200/80">{campaign.hero_title}</p>
+            )}
           </div>
 
-          <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2">
-            <Coins className="h-4 w-4 text-amber-400" aria-hidden="true" />
-            <div className="text-right tabular-nums">
-              <p className="text-sm font-bold text-amber-300">{profile.rc_balance} RC</p>
-              <p className="text-[10px] text-amber-200/70">Monedes</p>
+          <div className="flex shrink-0 items-center gap-2">
+            <div className="rounded-xl border border-amber-500/35 bg-amber-500/15 px-3 py-1.5 text-center">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-300/90">
+                PA avui
+              </p>
+              <p className="text-xl font-extrabold leading-tight tabular-nums text-amber-200">
+                {turn.ap_earned}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-700 bg-slate-950/80 px-2.5 py-1.5 text-center">
+              <p className="flex items-center justify-center gap-1 text-[10px] font-semibold uppercase text-slate-400">
+                <Coins className="h-3 w-3 text-amber-400" aria-hidden="true" /> Or
+              </p>
+              <p className="text-base font-bold leading-tight tabular-nums text-slate-100">
+                {campaign.gold}
+              </p>
             </div>
           </div>
         </div>
 
-        {/* XP progress bar */}
-        <div className="space-y-1.5">
+        {/* HP Bar */}
+        <div className="mt-3 space-y-1">
           <div className="flex items-center justify-between text-xs tabular-nums">
-            <span className="font-medium text-slate-300">Experiència ({level_progress.total_xp} XP totals)</span>
-            <span className="text-emerald-300 font-semibold">
-              {level_progress.current_level_xp} / {level_progress.next_level_xp} XP
+            <span className="inline-flex items-center gap-1 font-medium text-rose-200">
+              <Heart className="h-3.5 w-3.5 text-rose-400" aria-hidden="true" /> Salut
+            </span>
+            <span className="text-slate-300">
+              <strong className="text-white">{campaign.hp}</strong> / {campaign.max_hp} HP
             </span>
           </div>
           <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
             <div
-              className="h-full rounded-full bg-emerald-500 transition-all duration-300"
-              style={{ width: `${level_progress.progress_pct}%` }}
+              className={`h-full rounded-full transition-all duration-300 ${
+                hpPct > 55 ? 'bg-emerald-400' : hpPct > 30 ? 'bg-amber-400' : 'bg-rose-500'
+              }`}
+              style={{ width: `${hpPct}%` }}
             />
           </div>
         </div>
 
-        {/* Streak & Shields bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-3">
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            <span className="inline-flex items-center gap-1.5 font-medium text-orange-300">
-              <Flame className="h-4 w-4" aria-hidden="true" />
-              Ratxa: <strong className="tabular-nums">{profile.tracking_streak} dies</strong>
-              <span className="text-slate-500">(rècord {profile.best_tracking_streak})</span>
-            </span>
-            <span className="inline-flex items-center gap-1.5 font-medium text-sky-300">
-              <Shield className="h-4 w-4" aria-hidden="true" />
-              Escuts: <strong className="tabular-nums">{profile.shields} / 2</strong>
-            </span>
-          </div>
-
-          {flex_day_today ? (
-            <span className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300">
-              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Dia Flexible actiu avui
-            </span>
-          ) : (
-            <button
-              type="button"
-              disabled={busy || profile.shields < 1}
-              onClick={() => void handleActivateShield()}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 text-xs font-semibold text-sky-300 transition hover:bg-sky-500/25 disabled:opacity-40"
+        {/* 5 Real-Habit Attributes */}
+        <div className="mt-3 grid grid-cols-5 gap-1.5">
+          {statsRow.map((s) => (
+            <div
+              key={s.key}
+              className="rounded-xl border border-slate-800/90 bg-slate-950/70 px-1.5 py-1.5 text-center"
             >
-              <Shield className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Usar Escut (Dia Flexible avui)</span>
-            </button>
-          )}
+              <p className={`text-[10px] font-bold tracking-wider ${s.color}`}>{s.key}</p>
+              <p className="text-sm font-bold tabular-nums text-white">{s.val}</p>
+              <p className="truncate text-[9px] text-slate-500">{STAT_LABELS[s.key]}</p>
+            </div>
+          ))}
         </div>
       </section>
 
+      {error && (
+        <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+          {error}
+        </div>
+      )}
+
       {/* Sub-tabs */}
-      <div role="tablist" className="grid grid-cols-5 gap-1 rounded-2xl border border-slate-800 bg-slate-900/50 p-1">
+      <div role="tablist" className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/60 p-1">
         {(
           [
-            { key: 'overview', label: 'Resum' },
-            { key: 'missions', label: `Missions` },
-            { key: 'shop', label: 'Botiga' },
-            { key: 'ranking', label: 'Rànquing' },
-            { key: 'ledger', label: 'Historial' },
+            { key: 'adventure', label: 'Aventura', icon: Swords },
+            { key: 'company', label: 'Companyia', icon: Users },
+            { key: 'chronicle', label: 'Crònica', icon: BookOpen },
           ] as const
-        ).map((item) => (
-          <button
-            key={item.key}
-            role="tab"
-            type="button"
-            aria-selected={tab === item.key}
-            onClick={() => setTab(item.key)}
-            className={`min-h-[38px] rounded-xl px-2 text-xs font-semibold transition ${
-              tab === item.key
-                ? 'bg-slate-800 text-white shadow'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
+        ).map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.key}
+              role="tab"
+              type="button"
+              aria-selected={tab === item.key}
+              onClick={() => setTab(item.key)}
+              className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold transition ${
+                tab === item.key
+                  ? 'bg-slate-800 text-amber-200 shadow'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* TAB 1: OVERVIEW (Hero Avatar + Radar + Stats + Bottleneck + Today Preview + Trophies) */}
-      {tab === 'overview' && (
+      {/* TAB 1: AVENTURA */}
+      {tab === 'adventure' && (
         <div className="space-y-4">
-          <RpgHeroCard
-            stats={{
-              level: level_progress.level,
-              rank: level_progress.rank,
-              archetypeCode: archetype.code,
-              archetypeName: archetype.name,
-              hybridBonus: archetype.hybrid_bonus,
-              str: profile.str,
-              end: profile.end,
-              vit: profile.vit,
-              rec: profile.rec,
-              intScore: profile.int,
-              streak: profile.tracking_streak,
-              shields: profile.shields,
-              flexDayToday: flex_day_today,
-              unlockedAchievements: unlockedCount,
-            }}
-            appearance={appearance}
-            onChangeAppearance={handleAppearanceChange}
-          />
-
-          <section className="grid gap-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 sm:grid-cols-2 sm:items-center">
-            <StatsRadarChart
-              str={profile.str}
-              end={profile.end}
-              vit={profile.vit}
-              rec={profile.rec}
-              intScore={profile.int}
-            />
-
-            <div className="space-y-3">
-              {STAT_META.map((st) => {
-                const val = profile[st.key];
-                return (
-                  <div key={st.key} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-200">
-                        <strong className={st.badgeClass}>{st.code}</strong> · {st.label}
-                      </span>
-                      <span className="font-bold tabular-nums text-white">{val} / 100</span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
-                      <div
-                        className={`h-full rounded-full transition-all duration-300 ${st.barClass}`}
-                        style={{ width: `${val}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
+          {/* Yesterday -> AP breakdown */}
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-200">
+                Balanç d&apos;ahir ({turn.source_date}) →{' '}
+                <span className="text-amber-300">{turn.ap_earned} PA</span> avui
+              </p>
+              <span className="text-[10px] text-slate-500">1 jugada / dia</span>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {turn.ap_breakdown.map((src) => (
+                <span
+                  key={src.code}
+                  title={src.detail}
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ${
+                    src.met
+                      ? 'bg-emerald-500/15 text-emerald-200 ring-emerald-500/30'
+                      : 'bg-slate-950 text-slate-500 ring-slate-800'
+                  }`}
+                >
+                  <span>{src.met ? '✓' : '·'}</span>
+                  <span>{src.label}</span>
+                  {src.ap > 0 && <strong className="text-amber-300">+{src.ap}</strong>}
+                </span>
+              ))}
             </div>
           </section>
 
-          {/* Bottleneck Callout */}
-          <section className="flex items-start gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" aria-hidden="true" />
-            <div>
-              <h2 className="text-sm font-semibold text-amber-200">
-                Coll d&apos;ampolla actual: {bottleneck.label} ({bottleneck.score}/100)
-              </h2>
-              <p className="mt-1 text-xs text-amber-100/85">{bottleneck.hint}</p>
-            </div>
-          </section>
-
-          {/* Today Live Preview */}
-          <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+          {/* Current Scene Card */}
+          <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <Sparkles className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                <h2 className="text-sm font-semibold text-white">Previsió d&apos;avui ({today_preview.date})</h2>
-                {today_preview.off_day && (
-                  <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
-                    {today_preview.off_day.label ? `Dia lliure: ${today_preview.off_day.label}` : 'Dia lliure'}
-                  </span>
-                )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${sceneMeta.className}`}
+                >
+                  <SceneIcon className="h-3 w-3" aria-hidden="true" />
+                  {sceneMeta.label}
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                  <MapPin className="h-3 w-3 text-slate-500" aria-hidden="true" />
+                  {turn.location}
+                </span>
               </div>
-              <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-emerald-300">
-                {formatSigned(today_preview.xp_delta, ' XP')} · {formatSigned(today_preview.rc_delta, ' RC')}
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                {currentChapter ? `${currentChapter.title} · ` : ''}Escena {turn.scene_number}/6
               </span>
             </div>
 
-            {today_preview.is_paused ? (
-              <p className="text-xs text-slate-400">
-                Mode vacances actiu: les ratxes i penalitzacions estan congelades.
+            <h2 className="text-lg font-bold tracking-tight text-white">{turn.title}</h2>
+
+            {turn.yesterday_hook && (
+              <p className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs italic text-amber-100/95">
+                {turn.yesterday_hook}
               </p>
-            ) : today_preview.events.length === 0 ? (
+            )}
+
+            <div className="space-y-2.5 text-sm leading-relaxed text-slate-200">
+              {narrativeParagraphs.map((para, idx) => (
+                <p key={idx}>{para}</p>
+              ))}
+            </div>
+
+            {turn.enemy && (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Skull className="h-4 w-4 shrink-0 text-rose-400" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-rose-200">{turn.enemy.name}</p>
+                    <p className="truncate text-[11px] text-rose-200/80">{turn.enemy.threat}</p>
+                  </div>
+                </div>
+                <span className="shrink-0 rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-rose-200">
+                  Amenaça {turn.enemy.hp}
+                </span>
+              </div>
+            )}
+          </section>
+
+          {/* Resolution Card (if played) OR Options (A/B/C/D) */}
+          {isPlayed ? (
+            <section
+              className={`space-y-3 rounded-2xl border p-4 ${
+                turn.outcome === 'critical'
+                  ? 'border-amber-400/50 bg-amber-500/10'
+                  : turn.outcome === 'success'
+                    ? 'border-emerald-500/40 bg-emerald-500/10'
+                    : 'border-rose-500/40 bg-rose-500/10'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Dices className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                  <span className="text-sm font-bold text-white">
+                    {turn.outcome === 'critical'
+                      ? 'Èxit Crític!'
+                      : turn.outcome === 'success'
+                        ? 'Jugada Superada'
+                        : 'Complicació en la Marxa'}
+                  </span>
+                </div>
+                <span className="rounded-full bg-slate-950/70 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-slate-200">
+                  Opció {turn.chosen_option_id} · d20 ({turn.roll_d20}){' '}
+                  {(turn.stat_bonus ?? 0) >= 0 ? `+${turn.stat_bonus}` : turn.stat_bonus} ={' '}
+                  <strong className="text-amber-300">{turn.total_roll}</strong> vs CD {turn.difficulty}
+                </span>
+              </div>
+
+              {turn.resolution_narrative && (
+                <p className="text-sm leading-relaxed text-slate-100">{turn.resolution_narrative}</p>
+              )}
+
+              {turn.state_deltas && (
+                <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold">
+                  {turn.state_deltas.hp_delta !== 0 && (
+                    <span
+                      className={`rounded-full px-2 py-0.5 ring-1 ${
+                        turn.state_deltas.hp_delta > 0
+                          ? 'bg-emerald-500/20 text-emerald-200 ring-emerald-500/30'
+                          : 'bg-rose-500/20 text-rose-200 ring-rose-500/30'
+                      }`}
+                    >
+                      {turn.state_deltas.hp_delta > 0 ? '+' : ''}
+                      {turn.state_deltas.hp_delta} HP
+                    </span>
+                  )}
+                  {turn.state_deltas.gold_delta > 0 && (
+                    <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-amber-200 ring-1 ring-amber-500/30">
+                      +{turn.state_deltas.gold_delta} Or
+                    </span>
+                  )}
+                  {turn.state_deltas.faction_name && turn.state_deltas.faction_delta && (
+                    <span
+                      className={`rounded-full px-2 py-0.5 ring-1 ${
+                        turn.state_deltas.faction_delta > 0
+                          ? 'bg-sky-500/20 text-sky-200 ring-sky-500/30'
+                          : 'bg-rose-500/20 text-rose-200 ring-rose-500/30'
+                      }`}
+                    >
+                      {turn.state_deltas.faction_name}{' '}
+                      {turn.state_deltas.faction_delta > 0 ? '+' : ''}
+                      {turn.state_deltas.faction_delta}
+                    </span>
+                  )}
+                  {turn.state_deltas.item_gained && (
+                    <span className="rounded-full bg-purple-500/20 px-2 py-0.5 text-purple-200 ring-1 ring-purple-500/30">
+                      Relíquia: {turn.state_deltas.item_gained}
+                    </span>
+                  )}
+                  {turn.state_deltas.scar_added && (
+                    <span className="rounded-full bg-rose-500/25 px-2 py-0.5 text-rose-200 ring-1 ring-rose-500/40">
+                      Ferida: {turn.state_deltas.scar_added}
+                    </span>
+                  )}
+                  {turn.state_deltas.scar_healed && (
+                    <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-emerald-200 ring-1 ring-emerald-500/30">
+                      Curada: {turn.state_deltas.scar_healed}
+                    </span>
+                  )}
+                  {turn.state_deltas.chapter_completed && (
+                    <span className="rounded-full bg-amber-400/25 px-2 py-0.5 text-amber-100 ring-1 ring-amber-400/50">
+                      Capítol completat!
+                    </span>
+                  )}
+                  {turn.state_deltas.saga_completed && (
+                    <span className="rounded-full bg-purple-400/30 px-2 py-0.5 text-white ring-1 ring-purple-300/60">
+                      Saga completada!
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <p className="text-xs text-slate-300/90">
+                Demà s&apos;obrirà la següent escena amb els Punts d&apos;Acció que guanyis avui.
+              </p>
+            </section>
+          ) : (
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between px-1">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Tria la teva jugada d&apos;avui
+                </h3>
+                <span className="text-[11px] text-slate-500">
+                  {turn.ai_provider === 'fallback' ? 'Crònica base' : `DM: ${turn.ai_provider}`}
+                </span>
+              </div>
+
+              <div className="space-y-2.5">
+                {turn.options.map((opt) => {
+                  const risk = RISK_META[opt.risk] ?? RISK_META.medium;
+                  const isBusy = playingId === opt.id;
+                  const disabled = opt.locked || Boolean(playingId);
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => void handlePlayOption(opt)}
+                      className={`w-full rounded-2xl border p-3.5 text-left transition ${
+                        opt.locked
+                          ? 'cursor-not-allowed border-slate-800/80 bg-slate-950/60 opacity-65'
+                          : 'border-slate-700 bg-slate-900/90 hover:border-amber-400/60 hover:bg-slate-800/90 active:scale-[0.99]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex min-w-0 items-start gap-2.5">
+                          <span
+                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold ${
+                              opt.locked
+                                ? 'bg-slate-800 text-slate-500'
+                                : 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/35'
+                            }`}
+                          >
+                            {isBusy ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            ) : opt.locked ? (
+                              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                            ) : (
+                              opt.id
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-white">{opt.label}</p>
+                            <p className="mt-0.5 text-xs text-slate-300">{opt.description}</p>
+                          </div>
+                        </div>
+
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums ring-1 ${
+                            opt.locked
+                              ? 'bg-slate-900 text-slate-500 ring-slate-700'
+                              : 'bg-amber-500/15 text-amber-200 ring-amber-500/35'
+                          }`}
+                        >
+                          {opt.cost_ap} PA
+                        </span>
+                      </div>
+
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+                        <span className="rounded-full bg-slate-800 px-2 py-0.5 text-slate-200">
+                          {opt.stat} · {opt.estimated_success_pct}% èxit
+                        </span>
+                        <span className={`rounded-full px-2 py-0.5 ring-1 ${risk.className}`}>
+                          {risk.label}
+                        </span>
+                        {opt.faction_id && FACTION_NAMES[opt.faction_id] && (
+                          <span className="rounded-full bg-sky-500/10 px-2 py-0.5 text-sky-300 ring-1 ring-sky-500/25">
+                            {FACTION_NAMES[opt.faction_id]}
+                          </span>
+                        )}
+                        {opt.reward_hint && (
+                          <span className="text-slate-400">· {opt.reward_hint}</span>
+                        )}
+                        {opt.locked && (
+                          <span className="ml-auto text-rose-300">
+                            Necessites {opt.cost_ap} PA
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: COMPANYIA I FACCIONS */}
+      {tab === 'company' && (
+        <div className="space-y-4">
+          {/* Factions */}
+          <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/75 p-4">
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+              <Shield className="h-4 w-4 text-amber-400" aria-hidden="true" />
+              Reputació amb les Cases i Ordes
+            </h2>
+            <div className="space-y-3">
+              {campaign.factions.map((f) => (
+                <div key={f.id} className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-white">{f.name}</p>
+                      <p className="text-[11px] text-slate-400">{f.sigil}</p>
+                    </div>
+                    <span className={`text-xs font-bold tabular-nums ${standingColor(f.reputation)}`}>
+                      {f.standing} · {f.reputation}/100
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className={`h-full rounded-full transition-all ${barColor(f.reputation)}`}
+                      style={{ width: `${Math.max(0, Math.min(100, f.reputation))}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-400">{f.description}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* Companions */}
+          <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/75 p-4">
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+              <Users className="h-4 w-4 text-sky-400" aria-hidden="true" />
+              La Companyia
+            </h2>
+            <div className="grid gap-2.5 sm:grid-cols-3">
+              {campaign.companions.map((comp) => (
+                <div key={comp.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-sm font-semibold text-white">{comp.name}</p>
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                      {comp.stat}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-sky-300/90">{comp.role}</p>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">{comp.bio}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* Inventory & Scars */}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <section className="space-y-2.5 rounded-2xl border border-slate-800 bg-slate-900/75 p-4">
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+                <Backpack className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                Relíquies i Equip ({campaign.inventory.length})
+              </h2>
+              {campaign.inventory.length === 0 ? (
+                <p className="text-xs text-slate-400">Encara no portes relíquies addicionals.</p>
+              ) : (
+                <ul className="space-y-2">
+                  {campaign.inventory.map((it, idx) => (
+                    <li
+                      key={`${it.name}-${idx}`}
+                      className="flex items-start justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-slate-100">{it.name}</p>
+                        <p className="truncate text-[10px] text-slate-500">{it.origin}</p>
+                      </div>
+                      <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                        +{it.bonus} {it.stat_bonus}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section className="space-y-2.5 rounded-2xl border border-slate-800 bg-slate-900/75 p-4">
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+                <AlertTriangle className="h-4 w-4 text-rose-400" aria-hidden="true" />
+                Ferides i Cicatrius ({campaign.scars.length})
+              </h2>
+              {campaign.scars.length === 0 ? (
+                <p className="flex items-center gap-1.5 text-xs text-emerald-300/90">
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" /> Sense ferides actives.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {campaign.scars.map((sc, idx) => (
+                    <li
+                      key={`${sc.name}-${idx}`}
+                      className="flex items-start justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-rose-100">{sc.name}</p>
+                        <p className="text-[10px] text-rose-200/80">{sc.description}</p>
+                      </div>
+                      <span className="shrink-0 rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-200">
+                        -1 {sc.stat_penalty}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: CRÒNICA */}
+      {tab === 'chronicle' && (
+        <div className="space-y-4">
+          {/* Saga Map */}
+          <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/75 p-4">
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+              <Flame className="h-4 w-4 text-amber-400" aria-hidden="true" />
+              Mapa de la Saga {campaign.saga_number}: La Corona de Cendra i Gel
+            </h2>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {chapters.map((ch) => (
+                <div
+                  key={ch.number}
+                  className={`rounded-xl border p-3 ${
+                    ch.status === 'current'
+                      ? 'border-amber-400/50 bg-amber-500/10'
+                      : ch.status === 'completed'
+                        ? 'border-emerald-500/35 bg-emerald-500/10'
+                        : 'border-slate-800 bg-slate-950/60 opacity-75'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Capítol {ch.number}
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        ch.status === 'current'
+                          ? 'bg-amber-500/20 text-amber-200'
+                          : ch.status === 'completed'
+                            ? 'bg-emerald-500/20 text-emerald-200'
+                            : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {ch.status === 'current'
+                        ? `Escena ${campaign.scene_number}/${ch.scenes_total}`
+                        : ch.status === 'completed'
+                          ? 'Completat'
+                          : 'Pendent'}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-sm font-bold text-white">{ch.title}</p>
+                  <p className="text-[11px] text-slate-400">
+                    {ch.region} · Boss: {ch.boss}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* Past Turns History */}
+          <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/75 p-4">
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+              <ScrollText className="h-4 w-4 text-slate-300" aria-hidden="true" />
+              Historial de gestes ({chronicle.length})
+            </h2>
+            {chronicle.length === 0 ? (
               <p className="text-xs text-slate-400">
-                Encara no hi ha activitat registrada avui. Cada àpat, entrenament o pesatge sumarà punts en temps real (es consoliden a les 05:00).
+                Encara no has jugat cap torn. Torna a «Aventura» i escriu la primera pàgina!
               </p>
             ) : (
-              <ul className="divide-y divide-slate-800/70">
-                {today_preview.events.map((ev, idx) => (
-                  <li key={`${ev.key_suffix}-${idx}`} className="flex items-center justify-between gap-2 py-2 text-xs">
-                    <div className="min-w-0">
-                      <p className="font-medium text-slate-100">{ev.title}</p>
-                      <p className="truncate text-[11px] text-slate-400">{ev.description}</p>
+              <ul className="space-y-2.5">
+                {chronicle.map((t) => (
+                  <li
+                    key={t.id}
+                    className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-white">
+                        Cap. {t.chapter_number}.{t.scene_number} · {t.title}
+                      </p>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          t.outcome === 'critical'
+                            ? 'bg-amber-500/20 text-amber-200'
+                            : t.outcome === 'success'
+                              ? 'bg-emerald-500/20 text-emerald-200'
+                              : 'bg-rose-500/20 text-rose-200'
+                        }`}
+                      >
+                        {t.outcome === 'critical'
+                          ? 'Crític'
+                          : t.outcome === 'success'
+                            ? 'Èxit'
+                            : 'Complicació'}
+                      </span>
                     </div>
-                    <span className="shrink-0 font-semibold tabular-nums text-emerald-300">
-                      {ev.xp_delta !== 0 ? formatSigned(ev.xp_delta, ' XP') : ''}
-                    </span>
+                    <p className="text-[11px] text-slate-400">
+                      {t.turn_date} · {t.location} · Opció {t.chosen_option_id} (d20: {t.roll_d20} →{' '}
+                      {t.total_roll} vs {t.difficulty})
+                    </p>
+                    {t.resolution_narrative && (
+                      <p className="text-xs leading-relaxed text-slate-300">
+                        {t.resolution_narrative}
+                      </p>
+                    )}
                   </li>
                 ))}
               </ul>
             )}
           </section>
-
-          {/* Trophies */}
-          <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Award className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                <h2 className="text-sm font-semibold text-white">Trofeus</h2>
-              </div>
-              <span className="text-xs font-semibold tabular-nums text-slate-400">
-                {unlockedCount} / {achievements.length} desbloquejats
-              </span>
-            </div>
-
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              {achievements.map((ach) => (
-                <div
-                  key={ach.code}
-                  className={`rounded-xl border p-3 transition ${
-                    ach.unlocked
-                      ? 'border-emerald-500/40 bg-emerald-500/10'
-                      : 'border-slate-800 bg-slate-950/50 opacity-60'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <p className={`text-xs font-semibold ${ach.unlocked ? 'text-white' : 'text-slate-300'}`}>
-                      {ach.title}
-                    </p>
-                    <span className="shrink-0 rounded-full bg-slate-900 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-amber-300">
-                      +{ach.reward_xp} XP · +{ach.reward_rc} RC
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-400">{ach.description}</p>
-                </div>
-              ))}
-            </div>
-          </section>
         </div>
-      )}
-
-      {/* TAB 2: WEEKLY MISSIONS */}
-      {tab === 'missions' && (
-        <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-          <div className="flex items-center gap-2">
-            <Target className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-            <h2 className="text-sm font-semibold text-white">Missions de la setmana</h2>
-          </div>
-          <p className="text-xs text-slate-400">
-            Es seleccionen automàticament cada dilluns prioritzant els teus 3 atributs més baixos.
-          </p>
-
-          <div className="space-y-3">
-            {missions.map((m) => {
-              const pct = Math.min(100, Math.round((m.current_value / Math.max(1, m.target_value)) * 100));
-              const done = Boolean(m.completed_at) || m.current_value >= m.target_value;
-              return (
-                <div
-                  key={m.id}
-                  className={`space-y-2 rounded-xl border p-3.5 ${
-                    done
-                      ? 'border-emerald-500/40 bg-emerald-500/10'
-                      : 'border-slate-800 bg-slate-950/70'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <p className="text-sm font-semibold text-white">{m.title}</p>
-                      <p className="text-xs text-slate-400">{m.description}</p>
-                    </div>
-                    <span className="rounded-full bg-slate-900 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-amber-300">
-                      +{m.reward_xp} XP · +{m.reward_rc} RC · +{m.stat_bonus} {m.category.toUpperCase()}
-                    </span>
-                  </div>
-
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-[11px] tabular-nums">
-                      <span className={done ? 'font-semibold text-emerald-300' : 'text-slate-400'}>
-                        {done ? 'Completada!' : 'En progrés'}
-                      </span>
-                      <span className="font-semibold text-white">
-                        {m.current_value} / {m.target_value}
-                      </span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
-                      <div
-                        className={`h-full rounded-full transition-all duration-300 ${
-                          done ? 'bg-emerald-400' : 'bg-sky-400'
-                        }`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* TAB 3: REWARDS SHOP */}
-      {tab === 'shop' && (
-        <div className="space-y-4">
-          <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Gift className="h-4 w-4 text-amber-400" aria-hidden="true" />
-                <h2 className="text-sm font-semibold text-white">Botiga de Recompenses Reals</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowNewReward((v) => !v)}
-                className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Afegir recompensa</span>
-              </button>
-            </div>
-
-            {showNewReward && (
-              <form onSubmit={handleCreateReward} className="space-y-3 rounded-xl border border-emerald-500/30 bg-slate-950/70 p-3.5">
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="sm:col-span-2">
-                    <label htmlFor="rw-title" className="mb-1 block text-xs text-slate-400">Nom de la recompensa</label>
-                    <input
-                      id="rw-title"
-                      type="text"
-                      required
-                      value={rwTitle}
-                      onChange={(e) => setRwTitle(e.target.value)}
-                      placeholder="Ex: Burger artesanal divendres"
-                      className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm text-white"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="rw-cost" className="mb-1 block text-xs text-slate-400">Cost (RC)</label>
-                    <input
-                      id="rw-cost"
-                      type="number"
-                      min={10}
-                      required
-                      value={rwCost}
-                      onChange={(e) => setRwCost(e.target.value)}
-                      className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm text-white"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="rw-desc" className="mb-1 block text-xs text-slate-400">Descripció (opcional)</label>
-                  <input
-                    id="rw-desc"
-                    type="text"
-                    value={rwDesc}
-                    onChange={(e) => setRwDesc(e.target.value)}
-                    placeholder="Per què et motiva aquest premi..."
-                    className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm text-white"
-                  />
-                </div>
-
-                <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-200">
-                  <input
-                    type="checkbox"
-                    checked={rwFlex}
-                    onChange={(e) => setRwFlex(e.target.checked)}
-                    className="h-4 w-4 accent-emerald-500"
-                  />
-                  <span>Activa un «Dia Flexible» automàticament en bescanviar-la</span>
-                </label>
-
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="min-h-[40px] rounded-xl bg-emerald-500 px-4 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
-                >
-                  Guardar recompensa
-                </button>
-              </form>
-            )}
-
-            <div className="space-y-2.5">
-              {rewards.map((rw) => {
-                const canAfford = profile.rc_balance >= rw.cost_rc;
-                return (
-                  <div
-                    key={rw.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3.5"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="text-sm font-semibold text-white">{rw.title}</p>
-                        {rw.grants_flex_day && (
-                          <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                            Inclou Dia Flexible
-                          </span>
-                        )}
-                      </div>
-                      {rw.description && <p className="mt-0.5 text-xs text-slate-400">{rw.description}</p>}
-                      <p className="mt-1 text-[11px] tabular-nums text-slate-500">
-                        Bescanviada {rw.times_redeemed}x
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={busy || !canAfford}
-                        onClick={() => void handleRedeem(rw)}
-                        className={`min-h-[40px] rounded-xl px-3.5 text-xs font-semibold tabular-nums transition ${
-                          canAfford
-                            ? 'bg-amber-400 text-slate-950 hover:bg-amber-300'
-                            : 'border border-slate-700 bg-slate-900 text-slate-500'
-                        } disabled:opacity-60`}
-                      >
-                        Bescanviar · {rw.cost_rc} RC
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleDeleteReward(rw)}
-                        aria-label={`Eliminar ${rw.title}`}
-                        className="flex h-10 w-10 items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        </div>
-      )}
-
-      {/* TAB 4: LEADERBOARD */}
-      {tab === 'ranking' && (
-        <div className="space-y-4">
-          <form
-            onSubmit={handleSaveLeaderboardPrefs}
-            className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Users className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                <h2 className="text-sm font-semibold text-white">Privacitat i àlies del rànquing</h2>
-              </div>
-              <span className="text-[11px] text-slate-400">
-                Mai es comparteix pes, fotos ni àpats
-              </span>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
-              <label className="flex min-h-[40px] cursor-pointer items-center gap-2.5 text-xs text-slate-200">
-                <input
-                  type="checkbox"
-                  checked={lbOptIn}
-                  onChange={(e) => setLbOptIn(e.target.checked)}
-                  className="h-4 w-4 accent-emerald-500"
-                />
-                <span>Participar al rànquing multi-usuari</span>
-              </label>
-
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  maxLength={60}
-                  value={lbAlias}
-                  onChange={(e) => setLbAlias(e.target.value)}
-                  placeholder="Àlies opcional (si buit, el teu nom)"
-                  className="min-h-[40px] flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs text-white"
-                />
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="min-h-[40px] shrink-0 rounded-xl bg-emerald-500 px-3.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
-                >
-                  Desar
-                </button>
-              </div>
-            </div>
-          </form>
-
-          <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Medal className="h-4 w-4 text-amber-400" aria-hidden="true" />
-                <h2 className="text-sm font-semibold text-white">
-                  {lbMode === 'weekly'
-                    ? `Lliga Setmanal (${leaderboard?.week_start ?? ''})`
-                    : 'Classificació Global'}
-                </h2>
-              </div>
-
-              <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setLbMode('weekly')}
-                  className={`rounded-lg px-3 py-1.5 font-semibold transition ${
-                    lbMode === 'weekly' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  Setmanal
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLbMode('global')}
-                  className={`rounded-lg px-3 py-1.5 font-semibold transition ${
-                    lbMode === 'global' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  Global
-                </button>
-              </div>
-            </div>
-
-            {lbLoading && !leaderboard ? (
-              <div className="h-32 animate-pulse rounded-xl bg-slate-950/60" />
-            ) : !leaderboard || (lbMode === 'weekly' ? leaderboard.weekly : leaderboard.global).length === 0 ? (
-              <p className="rounded-xl border border-dashed border-slate-800 p-5 text-center text-xs text-slate-400">
-                Encara no hi ha cap usuari participant al rànquing. Activa &laquo;Participar al rànquing&raquo; per estrenar-lo!
-              </p>
-            ) : (
-              <div className="space-y-2.5">
-                {(lbMode === 'weekly' ? leaderboard.weekly : leaderboard.global).map((row) => (
-                  <div
-                    key={row.user_id}
-                    className={`space-y-2 rounded-xl border p-3.5 ${
-                      row.is_current_user
-                        ? 'border-emerald-500/50 bg-emerald-500/10'
-                        : 'border-slate-800 bg-slate-950/70'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <span
-                          className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold tabular-nums ${
-                            row.rank === 1
-                              ? 'bg-amber-400 text-slate-950'
-                              : row.rank === 2
-                                ? 'bg-slate-300 text-slate-950'
-                                : row.rank === 3
-                                  ? 'bg-amber-700 text-amber-100'
-                                  : 'bg-slate-800 text-slate-300'
-                          }`}
-                        >
-                          #{row.rank}
-                        </span>
-                        <div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-sm font-semibold text-white">{row.display_name}</span>
-                            {row.is_current_user && (
-                              <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                                Tu
-                              </span>
-                            )}
-                            <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-sky-300">
-                              Nv.{row.level} · {row.rank_title}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-slate-400">
-                            {row.archetype} · Ratxa {row.tracking_streak}d
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="text-right tabular-nums">
-                        <p className="text-sm font-bold text-emerald-300">
-                          {lbMode === 'weekly' ? `${row.weekly_xp} XP setm.` : `${row.total_xp} XP`}
-                        </p>
-                        <p className="text-[10px] text-slate-400">
-                          {lbMode === 'weekly' ? `Total: ${row.total_xp} XP` : `Setmana: ${row.weekly_xp} XP`}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-5 gap-1.5 text-center text-[10px] tabular-nums">
-                      <span className="rounded bg-slate-900/90 py-1 text-rose-300">STR {row.str}</span>
-                      <span className="rounded bg-slate-900/90 py-1 text-sky-300">END {row.end}</span>
-                      <span className="rounded bg-slate-900/90 py-1 text-emerald-300">VIT {row.vit}</span>
-                      <span className="rounded bg-slate-900/90 py-1 text-violet-300">REC {row.rec}</span>
-                      <span className="rounded bg-slate-900/90 py-1 text-amber-300">INT {row.int}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        </div>
-      )}
-
-      {/* TAB 5: LEDGER */}
-      {tab === 'ledger' && (
-        <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-          <h2 className="text-sm font-semibold text-white">Llibre diari de punts</h2>
-          {ledger.length === 0 ? (
-            <p className="text-xs text-slate-400">Encara no hi ha moviments consolidats al llibre.</p>
-          ) : (
-            <ul className="divide-y divide-slate-800/80">
-              {ledger.map((entry) => {
-                const badges = ledgerStatBadges(entry);
-                return (
-                  <li key={entry.id} className="space-y-1.5 py-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <span className="mr-2 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] tabular-nums text-slate-400">
-                          {entry.event_date}
-                        </span>
-                        <span className="text-xs font-semibold text-slate-100">{entry.title}</span>
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {badges.map((b, i) => (
-                          <span
-                            key={i}
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
-                              b.positive
-                                ? 'bg-emerald-500/15 text-emerald-300'
-                                : 'bg-rose-500/15 text-rose-300'
-                            }`}
-                          >
-                            {b.label}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                    {entry.description && <p className="text-[11px] text-slate-400">{entry.description}</p>}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
       )}
     </div>
   );

@@ -75,3 +75,38 @@ func TestComputeHevyVolume(t *testing.T) {
 		t.Fatalf("got volume %.2f, want %.2f", got, want)
 	}
 }
+
+func TestResolveWorkoutCategory(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+
+	cases := []struct {
+		name       string
+		source     string
+		actType    *string
+		override   *string
+		wantCat    string
+		wantManual bool
+	}{
+		{"hevy default", "hevy", nil, nil, "strength", false},
+		{"merged default", "merged", strPtr("running"), nil, "strength", false},
+		{"garmin fitness_equipment", "garmin", strPtr("fitness_equipment"), nil, "strength", false},
+		{"garmin training", "garmin", strPtr("training"), nil, "strength", false},
+		{"garmin cross_training", "garmin", strPtr("cross_training"), nil, "strength", false},
+		{"garmin hiit", "garmin", strPtr("hiit"), nil, "strength", false},
+		{"garmin running", "garmin", strPtr("running"), nil, "cardio", false},
+		{"garmin cycling", "garmin", strPtr("cycling"), nil, "cardio", false},
+		{"manual override running to strength", "garmin", strPtr("running"), strPtr("strength"), "strength", true},
+		{"manual override hevy to cardio", "hevy", strPtr("strength"), strPtr("cardio"), "cardio", true},
+		{"manual override training to cardio", "garmin", strPtr("training"), strPtr("cardio"), "cardio", true},
+		{"invalid override falls back to auto", "garmin", strPtr("running"), strPtr("invalid"), "cardio", false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotCat, gotManual := ResolveWorkoutCategory(tc.source, tc.actType, tc.override)
+			if gotCat != tc.wantCat || gotManual != tc.wantManual {
+				t.Fatalf("ResolveWorkoutCategory = (%q, %v), want (%q, %v)", gotCat, gotManual, tc.wantCat, tc.wantManual)
+			}
+		})
+	}
+}

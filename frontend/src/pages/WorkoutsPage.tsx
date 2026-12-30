@@ -12,6 +12,7 @@ import {
   listWorkouts,
   submitGarminMFA,
   syncAllIntegrations,
+  updateWorkoutCategory,
   upsertDailyActivity,
 } from '../api/workouts';
 import { DailyActivityTab } from '../components/workouts/DailyActivityTab';
@@ -23,6 +24,7 @@ import type {
   OffDay,
   UpsertDailyActivityPayload,
   Workout,
+  WorkoutCategory,
   WorkoutSource,
 } from '../types/api';
 
@@ -632,6 +634,24 @@ export function WorkoutsPage() {
           sourceFilter={sourceFilter}
           onFilterChange={setSourceFilter}
           onDeleteManual={handleDeleteManual}
+          onChangeCategory={async (id: number, category: WorkoutCategory) => {
+            setFeedback(null);
+            try {
+              const updated = await updateWorkoutCategory(id, category);
+              setWorkouts((prev) => prev.map((item) => (item.id === id ? updated : item)));
+              const dash = await fetchDashboard(getTodayLocalISO()).catch(() => null);
+              if (dash) setWeeklyProgress(dash.weekly);
+              setFeedback({
+                type: 'ok',
+                text: `Sessió classificada com a ${category === 'strength' ? 'Força' : 'Cardio'}.`,
+              });
+            } catch (err) {
+              setFeedback({
+                type: 'err',
+                text: err instanceof Error ? err.message : 'No s\'ha pogut actualitzar la categoria',
+              });
+            }
+          }}
         />
       ) : (
         <DailyActivityTab

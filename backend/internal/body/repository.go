@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"recomp/backend/internal/workouts"
 )
 
 var ErrMetricNotFound = errors.New("registre corporal no trobat")
@@ -296,7 +298,7 @@ func (r *Repository) GetRecentWeeklyVolumes(ctx context.Context, userID string) 
 		FROM workouts
 		WHERE user_id = $1
 		  AND started_at >= NOW() - INTERVAL '35 days'
-		  AND (source IN ('hevy', 'merged') OR activity_type = 'strength')
+		  AND `+workouts.SQLIsStrengthCondition+`
 		GROUP BY DATE_TRUNC('week', started_at)
 		ORDER BY DATE_TRUNC('week', started_at) DESC
 		LIMIT 5`,

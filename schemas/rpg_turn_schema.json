@@ -1,0 +1,117 @@
+{
+  "type": "object",
+  "required": [
+    "title",
+    "location",
+    "yesterday_hook",
+    "narrative",
+    "enemy_name",
+    "enemy_threat",
+    "options"
+  ],
+  "properties": {
+    "title": {
+      "type": "string",
+      "description": "Títol curt i èpic de l'escena en català (3-7 paraules)"
+    },
+    "location": {
+      "type": "string",
+      "description": "Indret concret dins del capítol actual"
+    },
+    "yesterday_hook": {
+      "type": "string",
+      "description": "1 sola frase curta vinculant els hàbits d'ahir amb l'energia de l'heroi avui"
+    },
+    "narrative": {
+      "type": "string",
+      "description": "Màxim 2 paràgrafs curts (80-130 paraules) en català descrivint la situació"
+    },
+    "enemy_name": {
+      "type": "string",
+      "description": "Nom de l'enemic si és combat o boss; sinó cadena buida"
+    },
+    "enemy_threat": {
+      "type": "string",
+      "description": "Intenció o amenaça immediata de l'enemic; sinó cadena buida"
+    },
+    "options": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "description",
+          "cost_ap",
+          "stat",
+          "difficulty",
+          "risk",
+          "faction_id",
+          "success_text",
+          "fail_text",
+          "reward_hint",
+          "loot_item",
+          "scar_on_fail"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": ["A", "B", "C", "D"]
+          },
+          "label": {
+            "type": "string",
+            "description": "Acció curta i clara (4-9 paraules)"
+          },
+          "description": {
+            "type": "string",
+            "description": "1 frase amb el plantejament tàctic o narratiu"
+          },
+          "cost_ap": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "stat": {
+            "type": "string",
+            "enum": ["STR", "END", "VIT", "REC", "INT"]
+          },
+          "difficulty": {
+            "type": "integer",
+            "minimum": 9,
+            "maximum": 17
+          },
+          "risk": {
+            "type": "string",
+            "enum": ["low", "medium", "high"]
+          },
+          "faction_id": {
+            "type": "string",
+            "enum": ["", "wolf_clan", "golden_crow", "silver_lance"]
+          },
+          "success_text": {
+            "type": "string",
+            "description": "2-3 frases de desenllaç en cas d'èxit"
+          },
+          "fail_text": {
+            "type": "string",
+            "description": "2-3 frases de complicació avançant la trama sense repetir capítol"
+          },
+          "reward_hint": {
+            "type": "string",
+            "description": "Pista breu de la recompensa o avantatge (ex: '+Reputació Llop de Gel')"
+          },
+          "loot_item": {
+            "type": "string",
+            "description": "Nom curt de relíquia/objecte opcional o cadena buida"
+          },
+          "scar_on_fail": {
+            "type": "string",
+            "description": "Nom curt de ferida/cicatriu opcional o cadena buida"
+          }
+        }
+      }
+    }
+  }
+}

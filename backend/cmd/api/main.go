@@ -112,6 +112,7 @@ func main() {
 	}
 	pushHandler := webpush.NewHandler(pushSvc, pushRepo)
 	gamificationService := gamification.NewService(conn, settingsRepo)
+	gamificationService.ConfigureAI(aiRouter, cfg.AssetsDir)
 	gamificationHandler := gamification.NewHandler(gamificationService)
 	remindersSvc := reminders.NewService(conn, pushSvc, pushRepo)
 	remindersSvc.ConfigureMorningBriefing(workoutsService, chatService, gamificationService)
@@ -190,6 +191,10 @@ func main() {
 			protected.DELETE("/gamification/rewards/:id", gamificationHandler.DeleteReward)
 			protected.POST("/gamification/rewards/:id/redeem", gamificationHandler.RedeemReward)
 
+			protected.GET("/rpg/state", gamificationHandler.GetRPGState)
+			protected.POST("/rpg/play", gamificationHandler.PlayRPGTurn)
+			protected.PATCH("/rpg/hero", gamificationHandler.UpdateRPGHero)
+
 			protected.GET("/meal-templates", nutritionHandler.ListTemplates)
 			protected.POST("/meal-templates", nutritionHandler.CreateTemplate)
 			protected.PUT("/meal-templates/:id", nutritionHandler.UpdateTemplate)
@@ -238,6 +243,7 @@ func main() {
 			protected.GET("/workouts", workoutsHandler.ListWorkouts)
 			protected.POST("/workouts/manual", workoutsHandler.CreateManualWorkout)
 			protected.GET("/workouts/:id", workoutsHandler.GetWorkout)
+			protected.PATCH("/workouts/:id/category", workoutsHandler.UpdateWorkoutCategory)
 			protected.DELETE("/workouts/:id", workoutsHandler.DeleteManualWorkout)
 			protected.GET("/daily-activity", workoutsHandler.ListDailyActivity)
 			protected.PUT("/daily-activity/:date", workoutsHandler.UpsertDailyActivity)

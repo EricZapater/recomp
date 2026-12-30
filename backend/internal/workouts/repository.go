@@ -750,16 +750,21 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
+const workoutSelectCols = `id, user_id::text, source, external_id, hevy_external_id, garmin_external_id,
+		       coros_external_id, health_connect_external_id, wearable_source, activity_type, category,
+		       started_at, ended_at, duration_minutes, title, total_volume_kg, avg_hr, calories_burned,
+		       raw_payload, garmin_payload, created_at, updated_at`
+
 func scanWorkout(s rowScanner) (Workout, error) {
 	var w Workout
-	var hevyID, garminID, corosID, hcID, wearableSrc, actType, title sql.NullString
+	var hevyID, garminID, corosID, hcID, wearableSrc, actType, catOverride, title sql.NullString
 	var endedAt sql.NullTime
 	var durMin, avgHR, cal sql.NullInt64
 	var vol sql.NullFloat64
 	var rawPayload, garminPayload []byte
 
 	err := s.Scan(
-		&w.ID, &w.UserID, &w.Source, &w.ExternalID, &hevyID, &garminID, &corosID, &hcID, &wearableSrc, &actType,
+		&w.ID, &w.UserID, &w.Source, &w.ExternalID, &hevyID, &garminID, &corosID, &hcID, &wearableSrc, &actType, &catOverride,
 		&w.StartedAt, &endedAt, &durMin, &title, &vol, &avgHR, &cal,
 		&rawPayload, &garminPayload, &w.CreatedAt, &w.UpdatedAt,
 	)
@@ -784,6 +789,11 @@ func scanWorkout(s rowScanner) (Workout, error) {
 	if actType.Valid {
 		w.ActivityType = &actType.String
 	}
+	var catPtr *string
+	if catOverride.Valid {
+		catPtr = &catOverride.String
+	}
+	w.Category, w.CategoryManual = ResolveWorkoutCategory(w.Source, w.ActivityType, catPtr)
 	if endedAt.Valid {
 		t := endedAt.Time
 		w.EndedAt = &t
@@ -819,10 +829,7 @@ func scanWorkout(s rowScanner) (Workout, error) {
 
 func (r *Repository) ListWorkouts(ctx context.Context, userID string, since time.Time, source string) ([]Workout, error) {
 	query := `
-		SELECT id, user_id::text, source, external_id, hevy_external_id, garmin_external_id,
-		       coros_external_id, health_connect_external_id, wearable_source, activity_type,
-		       started_at, ended_at, duration_minutes, title, total_volume_kg, avg_hr, calories_burned,
-		       raw_payload, garmin_payload, created_at, updated_at
+		SELECT ` + workoutSelectCols + `
 		FROM workouts
 		WHERE user_id = $1 AND started_at >= $2`
 	args := []any{userID, since}
@@ -851,10 +858,7 @@ func (r *Repository) ListWorkouts(ctx context.Context, userID string, since time
 
 func (r *Repository) GetWorkout(ctx context.Context, userID string, id int64) (*Workout, error) {
 	row := r.db.QueryRowContext(ctx, `
-		SELECT id, user_id::text, source, external_id, hevy_external_id, garmin_external_id,
-		       coros_external_id, health_connect_external_id, wearable_source, activity_type,
-		       started_at, ended_at, duration_minutes, title, total_volume_kg, avg_hr, calories_burned,
-		       raw_payload, garmin_payload, created_at, updated_at
+		SELECT `+workoutSelectCols+`
 		FROM workouts
 		WHERE user_id = $1 AND id = $2`,
 		userID, id,
@@ -889,10 +893,7 @@ func (r *Repository) CreateManualWorkout(
 			$1, 'manual', $2, $3,
 			$4, $5, $6, $7, $8, $9, $10
 		)
-		RETURNING id, user_id::text, source, external_id, hevy_external_id, garmin_external_id,
-		          coros_external_id, health_connect_external_id, wearable_source, activity_type,
-		          started_at, ended_at, duration_minutes, title, total_volume_kg, avg_hr, calories_burned,
-		          raw_payload, garmin_payload, created_at, updated_at`,
+		RETURNING `+workoutSelectCols,
 		userID, "manual:"+extID, activityType, startedAt, endedAt, durationMin, title, avgHR, calories, rawPayload,
 	)
 	w, err := scanWorkout(row)
@@ -915,6 +916,24 @@ func (r *Repository) DeleteManualWorkout(ctx context.Context, userID string, id 
 		return ErrWorkoutNotFound
 	}
 	return nil
+}
+
+func (r *Repository) UpdateWorkoutCategory(ctx context.Context, userID string, id int64, category string) (*Workout, error) {
+	row := r.db.QueryRowContext(ctx, `
+		UPDATE workouts
+		SET category = $3, updated_at = NOW()
+		WHERE user_id = $1 AND id = $2
+		RETURNING `+workoutSelectCols,
+		userID, id, category,
+	)
+	w, err := scanWorkout(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrWorkoutNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &w, nil
 }
 
 func (r *Repository) UpsertManualDailyActivity(ctx context.Context, userID, dateStr string, in UpsertManualDailyActivityInput) (*DailyActivity, error) {
@@ -1144,11 +1163,7 @@ func (r *Repository) ListRecentHevyWorkouts(ctx context.Context, userID string, 
 		limit = 30
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, user_id::text, source, external_id, hevy_external_id, garmin_external_id,
-		       coros_external_id, health_connect_external_id, wearable_source,
-		       activity_type, started_at, ended_at, duration_minutes, title,
-		       total_volume_kg, avg_hr, calories_burned, raw_payload, garmin_payload,
-		       created_at, updated_at
+		SELECT `+workoutSelectCols+`
 		FROM workouts
 		WHERE user_id = $1
 		  AND source IN ('hevy', 'merged')

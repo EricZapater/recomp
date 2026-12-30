@@ -17,6 +17,8 @@ type Workout struct {
 	HealthConnectExternalID *string         `json:"health_connect_external_id,omitempty"`
 	WearableSource          *string         `json:"wearable_source,omitempty"`
 	ActivityType            *string         `json:"activity_type"`
+	Category                string          `json:"category"`
+	CategoryManual          bool            `json:"category_manual"`
 	StartedAt               time.Time       `json:"started_at"`
 	EndedAt                 *time.Time      `json:"ended_at"`
 	DurationMinutes         *int            `json:"duration_minutes"`

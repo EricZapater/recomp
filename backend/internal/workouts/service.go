@@ -586,3 +586,12 @@ func (s *Service) ImportHevyRoutinesToPlan(ctx context.Context, userID string, i
 	}
 	return s.ListWorkoutPlans(ctx, userID)
 }
+
+// UpdateWorkoutCategory saves an explicit strength/cardio override on a workout so re-syncs preserve it.
+func (s *Service) UpdateWorkoutCategory(ctx context.Context, userID string, id int64, category string) (*Workout, error) {
+	norm := strings.ToLower(strings.TrimSpace(category))
+	if norm != "strength" && norm != "cardio" {
+		return nil, fmt.Errorf("categoria no vàlida: ha de ser 'strength' o 'cardio'")
+	}
+	return s.repo.UpdateWorkoutCategory(ctx, userID, id, norm)
+}

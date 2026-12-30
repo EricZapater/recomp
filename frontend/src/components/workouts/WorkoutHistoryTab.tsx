@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronUp, Flame, Heart, Route, Trash2, Weight } from 'lucide-react';
-import type { Workout, WorkoutSource } from '../../types/api';
+import { ChevronDown, ChevronUp, Flame, Heart, Loader2, Route, Trash2, Weight } from 'lucide-react';
+import type { Workout, WorkoutCategory, WorkoutSource } from '../../types/api';
 
 interface WorkoutHistoryTabProps {
   workouts: Workout[];
   sourceFilter: WorkoutSource | 'all';
   onFilterChange: (source: WorkoutSource | 'all') => void;
   onDeleteManual?: (id: number) => Promise<void>;
+  onChangeCategory?: (id: number, category: WorkoutCategory) => Promise<void>;
 }
 
 const SOURCE_BADGES: Record<WorkoutSource, { label: string; cls: string }> = {
@@ -31,9 +32,22 @@ function resolveBadge(w: Workout): { label: string; cls: string } {
   return SOURCE_BADGES[w.source] ?? SOURCE_BADGES.hevy;
 }
 
-export function WorkoutHistoryTab({ workouts, sourceFilter, onFilterChange, onDeleteManual }: WorkoutHistoryTabProps) {
+export function WorkoutHistoryTab({
+  workouts,
+  sourceFilter,
+  onFilterChange,
+  onDeleteManual,
+  onChangeCategory,
+}: WorkoutHistoryTabProps) {
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [updatingCatId, setUpdatingCatId] = useState<number | null>(null);
+
+  const handleCategoryClick = (id: number, next: WorkoutCategory, current: WorkoutCategory) => {
+    if (!onChangeCategory || updatingCatId === id || next === current) return;
+    setUpdatingCatId(id);
+    void onChangeCategory(id, next).finally(() => setUpdatingCatId(null));
+  };
 
   return (
     <div className="space-y-4">
@@ -98,6 +112,9 @@ export function WorkoutHistoryTab({ workouts, sourceFilter, onFilterChange, onDe
                     </div>
 
                     <h3 className="mt-1 font-semibold text-white">{w.title || w.activity_type || 'Sessió'}</h3>
+                    {w.activity_type && w.title && w.activity_type.toLowerCase() !== w.title.toLowerCase() && (
+                      <p className="text-[11px] text-slate-500">Tipus: {w.activity_type}</p>
+                    )}
 
                     <div className="mt-1.5 flex flex-wrap gap-3 text-xs tabular-nums text-slate-400">
                       {w.duration_minutes != null && <span>{w.duration_minutes} min</span>}
@@ -128,27 +145,81 @@ export function WorkoutHistoryTab({ workouts, sourceFilter, onFilterChange, onDe
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1">
-                    {w.source === 'manual' && onDeleteManual && (
-                      <button
-                        type="button"
-                        disabled={deletingId === w.id}
-                        aria-label="Esborrar sessió manual"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDeletingId(w.id);
-                          void onDeleteManual(w.id).finally(() => setDeletingId(null));
-                        }}
-                        className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-rose-400 disabled:opacity-40"
-                      >
-                        <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    )}
-                    {exercises.length > 0 && (
-                      <span className="mt-1 shrink-0 text-slate-400">
-                        {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                      </span>
-                    )}
+                  <div className="flex shrink-0 flex-col items-end gap-1.5">
+                    <div className="flex items-center gap-1">
+                      {w.source === 'manual' && onDeleteManual && (
+                        <button
+                          type="button"
+                          disabled={deletingId === w.id}
+                          aria-label="Esborrar sessió manual"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeletingId(w.id);
+                            void onDeleteManual(w.id).finally(() => setDeletingId(null));
+                          }}
+                          className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-rose-400 disabled:opacity-40"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      )}
+                      {exercises.length > 0 && (
+                        <span className="mt-1 shrink-0 text-slate-400">
+                          {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                        </span>
+                      )}
+                    </div>
+
+                    {onChangeCategory && (() => {
+                      const effectiveCat: WorkoutCategory =
+                        w.category === 'strength' || w.category === 'cardio'
+                          ? w.category
+                          : w.source === 'hevy' || w.source === 'merged'
+                            ? 'strength'
+                            : 'cardio';
+                      const isUpdating = updatingCatId === w.id;
+                      return (
+                        <div
+                          role="group"
+                          aria-label="Categoria de la sessió"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center rounded-lg border border-slate-700/80 bg-slate-950/90 p-0.5 text-[10px] font-semibold"
+                        >
+                          {isUpdating && (
+                            <Loader2 className="mx-1 h-3 w-3 animate-spin text-slate-400" aria-hidden="true" />
+                          )}
+                          <button
+                            type="button"
+                            disabled={isUpdating}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCategoryClick(w.id, 'strength', effectiveCat);
+                            }}
+                            className={`rounded-md px-2 py-0.5 transition ${
+                              effectiveCat === 'strength'
+                                ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
+                                : 'text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            Força
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isUpdating}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCategoryClick(w.id, 'cardio', effectiveCat);
+                            }}
+                            className={`rounded-md px-2 py-0.5 transition ${
+                              effectiveCat === 'cardio'
+                                ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40'
+                                : 'text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            Cardio
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </button>
 

@@ -4,6 +4,8 @@ import type {
   LeaderboardResponse,
   Reward,
   RewardPayload,
+  RPGCampaign,
+  RPGStateResponse,
 } from '../types/api';
 
 export function fetchGamificationOverview(): Promise<GamificationOverview> {
@@ -56,5 +58,23 @@ export function deleteReward(id: number): Promise<{ ok: boolean }> {
 export function redeemReward(id: number): Promise<GamificationOverview> {
   return apiFetch(`/api/gamification/rewards/${id}/redeem`, {
     method: 'POST',
+  });
+}
+
+export function fetchRPGState(): Promise<RPGStateResponse> {
+  return apiFetch('/api/rpg/state');
+}
+
+export function playRPGTurn(optionId: string): Promise<RPGStateResponse> {
+  return apiFetch('/api/rpg/play', {
+    method: 'POST',
+    body: JSON.stringify({ option_id: optionId }),
+  });
+}
+
+export function updateRPGHero(heroName: string, heroTitle: string): Promise<RPGCampaign> {
+  return apiFetch('/api/rpg/hero', {
+    method: 'PATCH',
+    body: JSON.stringify({ hero_name: heroName, hero_title: heroTitle }),
   });
 }

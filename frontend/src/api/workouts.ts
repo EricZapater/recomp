@@ -16,6 +16,7 @@ import type {
   UpsertDailyActivityPayload,
   UpsertPlanDayPayload,
   Workout,
+  WorkoutCategory,
   WorkoutPlanDay,
   WorkoutSource,
 } from '../types/api';
@@ -159,6 +160,13 @@ export function createManualWorkout(payload: CreateManualWorkoutPayload): Promis
 export function deleteManualWorkout(id: number): Promise<{ ok: boolean }> {
   return apiFetch(`/api/workouts/${id}`, {
     method: 'DELETE',
+  });
+}
+
+export function updateWorkoutCategory(id: number, category: WorkoutCategory): Promise<Workout> {
+  return apiFetch(`/api/workouts/${id}/category`, {
+    method: 'PATCH',
+    body: JSON.stringify({ category }),
   });
 }
 

@@ -8,14 +8,17 @@ import (
 	"strings"
 	"time"
 
+	"recomp/backend/internal/ai"
 	"recomp/backend/internal/nutrition"
 	"recomp/backend/internal/settings"
 )
 
-// Service orchestrates daily RPG settlement, weekly missions, trophies, flex shields, and rewards shop.
+// Service orchestrates daily RPG settlement, turn-based campaign, weekly missions, trophies, flex shields, and rewards shop.
 type Service struct {
 	repo         *Repository
 	settingsRepo *settings.Repository
+	aiRouter     *ai.Router
+	assetsDir    string
 }
 
 // NewService creates a gamification Service.
@@ -24,6 +27,12 @@ func NewService(db *sql.DB, settingsRepo *settings.Repository) *Service {
 		repo:         NewRepository(db),
 		settingsRepo: settingsRepo,
 	}
+}
+
+// ConfigureAI attaches the AI router and assets directory used for daily Dungeon Master narration.
+func (s *Service) ConfigureAI(router *ai.Router, assetsDir string) {
+	s.aiRouter = router
+	s.assetsDir = assetsDir
 }
 
 func applyStatDeltas(p *Profile, xp, rc, strD, endD, vitD, recD, intD int) {
@@ -794,4 +803,156 @@ func (s *Service) UpdateLeaderboardPrefs(ctx context.Context, userID string, in 
 		return nil, err
 	}
 	return s.GetLeaderboard(ctx, userID)
+}
+
+func (s *Service) loadRPGContextDates(ctx context.Context, userID string) (*settings.UserSettings, *time.Location, string, string, time.Time, time.Time, error) {
+	cfg, err := s.settingsRepo.GetSettings(ctx, userID)
+	if err != nil {
+		return nil, nil, "", "", time.Time{}, time.Time{}, err
+	}
+	loc, err := time.LoadLocation(cfg.Timezone)
+	if err != nil {
+		loc = time.UTC
+		cfg.Timezone = "UTC"
+	}
+	localNow := time.Now().In(loc)
+	todayStart := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc)
+	yestStart := todayStart.AddDate(0, 0, -1)
+	return cfg, loc, todayStart.Format("2006-01-02"), yestStart.Format("2006-01-02"), yestStart, todayStart, nil
+}
+
+// GetRPGState returns the user's current turn-based RPG campaign state, generating today's turn once if needed.
+func (s *Service) GetRPGState(ctx context.Context, userID string) (*RPGStateResponse, error) {
+	overview, err := s.GetOverview(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	cfg, loc, todayStr, yestStr, yestStart, yestEnd, err := s.loadRPGContextDates(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	defaultName := s.repo.GetUserDisplayName(ctx, userID)
+	campaign, err := s.repo.EnsureRPGCampaign(ctx, userID, defaultName)
+	if err != nil {
+		return nil, err
+	}
+
+	todayTurn, err := s.repo.GetRPGTurnByDate(ctx, userID, todayStr)
+	if err != nil {
+		return nil, err
+	}
+	if todayTurn == nil {
+		yestData, loadErr := s.repo.LoadDayData(ctx, userID, yestStr, cfg.Timezone, loc, yestStart, yestEnd, cfg.RemindersPausedUntil)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		targets := TargetsInput{
+			KcalTarget:             cfg.KcalTarget,
+			ProteinGTarget:         cfg.ProteinGTarget,
+			StepsTarget:            cfg.StepsTarget,
+			StrengthSessionsTarget: cfg.StrengthSessionsTarget,
+			CardioSessionsTarget:   cfg.CardioSessionsTarget,
+		}
+		ap, breakdown, restHeal := ComputeDailyAP(yestData, targets)
+		if restHeal > 0 && campaign.HP < campaign.MaxHP {
+			campaign.HP += restHeal
+			if campaign.HP > campaign.MaxHP {
+				campaign.HP = campaign.MaxHP
+			}
+			_ = s.repo.SaveRPGCampaign(ctx, campaign)
+		}
+
+		recentForAI, _ := s.repo.ListRecentRPGTurns(ctx, userID, 4, true)
+		generated := GenerateTurnWithAI(
+			ctx, s.aiRouter, s.assetsDir, campaign, overview.Profile,
+			recentForAI, yestData, ap, breakdown, todayStr, yestStr,
+		)
+		todayTurn, err = s.repo.InsertRPGTurn(ctx, &generated)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	EnrichTurnOptions(todayTurn, overview.Profile, campaign)
+	chronicle, err := s.repo.ListRecentRPGTurns(ctx, userID, 15, true)
+	if err != nil {
+		return nil, err
+	}
+
+	return &RPGStateResponse{
+		Campaign:  *campaign,
+		Profile:   overview.Profile,
+		Level:     LevelFromTotalXP(overview.Profile.TotalXP),
+		TodayTurn: *todayTurn,
+		Chapters:  BuildChaptersStatus(campaign.ChapterNumber),
+		Chronicle: chronicle,
+	}, nil
+}
+
+// PlayRPGTurn resolves the user's single daily action deterministically and advances the campaign.
+func (s *Service) PlayRPGTurn(ctx context.Context, userID, optionID string) (*RPGStateResponse, error) {
+	overview, err := s.GetOverview(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	_, _, todayStr, _, _, _, err := s.loadRPGContextDates(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	defaultName := s.repo.GetUserDisplayName(ctx, userID)
+	campaign, err := s.repo.EnsureRPGCampaign(ctx, userID, defaultName)
+	if err != nil {
+		return nil, err
+	}
+	todayTurn, err := s.repo.GetRPGTurnByDate(ctx, userID, todayStr)
+	if err != nil {
+		return nil, err
+	}
+	if todayTurn == nil {
+		return nil, ErrRPGTurnNotFound
+	}
+
+	if err := ResolveTurnAction(campaign, overview.Profile, todayTurn, optionID, nil); err != nil {
+		return nil, err
+	}
+	if err := s.repo.UpdateRPGTurnResolution(ctx, todayTurn); err != nil {
+		return nil, err
+	}
+	if err := s.repo.SaveRPGCampaign(ctx, campaign); err != nil {
+		return nil, err
+	}
+
+	return s.GetRPGState(ctx, userID)
+}
+
+// UpdateRPGHero updates the player's hero name and title.
+func (s *Service) UpdateRPGHero(ctx context.Context, userID string, in RPGHeroUpdateInput) (*RPGCampaign, error) {
+	name := strings.TrimSpace(in.HeroName)
+	if name == "" {
+		return nil, ErrRPGInvalidHeroName
+	}
+	if len([]rune(name)) > 40 {
+		name = string([]rune(name)[:40])
+	}
+	title := strings.TrimSpace(in.HeroTitle)
+	if title == "" {
+		title = RPGDefaultHeroTitle
+	}
+	if len([]rune(title)) > 50 {
+		title = string([]rune(title)[:50])
+	}
+
+	defaultName := s.repo.GetUserDisplayName(ctx, userID)
+	campaign, err := s.repo.EnsureRPGCampaign(ctx, userID, defaultName)
+	if err != nil {
+		return nil, err
+	}
+	campaign.HeroName = name
+	campaign.HeroTitle = title
+	if err := s.repo.SaveRPGCampaign(ctx, campaign); err != nil {
+		return nil, err
+	}
+	return campaign, nil
 }

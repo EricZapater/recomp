@@ -491,3 +491,31 @@ func (h *Handler) DeleteManualWorkout(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
+
+type updateWorkoutCategoryRequest struct {
+	Category string `json:"category" binding:"required"`
+}
+
+func (h *Handler) UpdateWorkoutCategory(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Identificador no vàlid"})
+		return
+	}
+	var req updateWorkoutCategoryRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Cal indicar la categoria ('strength' o 'cardio')"})
+		return
+	}
+	userID := c.GetString("user_id")
+	updated, err := h.service.UpdateWorkoutCategory(c.Request.Context(), userID, id, req.Category)
+	if errors.Is(err, ErrWorkoutNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, updated)
+}

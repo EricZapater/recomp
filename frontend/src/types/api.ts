@@ -495,6 +495,7 @@ export interface DashboardData {
 }
 
 export type WorkoutSource = 'hevy' | 'garmin' | 'coros' | 'health_connect' | 'manual' | 'merged';
+export type WorkoutCategory = 'strength' | 'cardio';
 export type DayOfWeek = 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday';
 export type SessionType = 'strength' | 'cardio' | 'rest' | 'other';
 
@@ -524,6 +525,8 @@ export interface Workout {
   health_connect_external_id?: string | null;
   wearable_source?: string | null;
   activity_type: string | null;
+  category?: WorkoutCategory;
+  category_manual?: boolean;
   started_at: string;
   ended_at: string | null;
   duration_minutes: number | null;
@@ -1144,4 +1147,151 @@ export interface SaveWorkoutPlanConfigPayload {
   routines?: HevyRoutineSummary[];
   fixed_assignments?: ImportHevyRoutineAssignment[];
   replace_legacy_plan?: boolean;
+}
+
+export interface RPGFaction {
+  id: string;
+  name: string;
+  sigil: string;
+  description: string;
+  reputation: number;
+  standing: string;
+}
+
+export interface RPGCompanion {
+  id: string;
+  name: string;
+  role: string;
+  stat: string;
+  bio: string;
+  loyalty: number;
+}
+
+export interface RPGItem {
+  name: string;
+  stat_bonus: string;
+  bonus: number;
+  origin: string;
+}
+
+export interface RPGScar {
+  name: string;
+  stat_penalty: string;
+  description: string;
+  created_date: string;
+}
+
+export interface RPGAPSource {
+  code: string;
+  label: string;
+  ap: number;
+  met: boolean;
+  detail: string;
+}
+
+export interface RPGEnemy {
+  name: string;
+  threat: string;
+  hp: number;
+}
+
+export interface RPGOption {
+  id: string;
+  label: string;
+  description: string;
+  cost_ap: number;
+  stat: 'STR' | 'END' | 'VIT' | 'REC' | 'INT';
+  difficulty: number;
+  risk: 'low' | 'medium' | 'high';
+  faction_id: string;
+  success_text: string;
+  fail_text: string;
+  reward_hint: string;
+  loot_item: string;
+  scar_on_fail: string;
+  estimated_success_pct: number;
+  locked: boolean;
+}
+
+export interface RPGStateDeltas {
+  hp_delta: number;
+  gold_delta: number;
+  faction_id?: string;
+  faction_name?: string;
+  faction_delta?: number;
+  item_gained?: string;
+  scar_added?: string;
+  scar_healed?: string;
+  rescued?: boolean;
+  chapter_completed?: boolean;
+  saga_completed?: boolean;
+}
+
+export interface RPGCampaign {
+  user_id: string;
+  hero_name: string;
+  hero_title: string;
+  saga_number: number;
+  chapter_number: number;
+  scene_number: number;
+  hp: number;
+  max_hp: number;
+  gold: number;
+  factions: RPGFaction[];
+  companions: RPGCompanion[];
+  inventory: RPGItem[];
+  scars: RPGScar[];
+  world_flags: string[];
+  turns_played: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RPGTurn {
+  id: number;
+  user_id: string;
+  turn_date: string;
+  source_date: string;
+  saga_number: number;
+  chapter_number: number;
+  scene_number: number;
+  scene_type: 'exploration' | 'council' | 'combat' | 'camp' | 'boss' | string;
+  location: string;
+  title: string;
+  narrative: string;
+  yesterday_hook: string;
+  enemy?: RPGEnemy | null;
+  ap_earned: number;
+  ap_breakdown: RPGAPSource[];
+  options: RPGOption[];
+  chosen_option_id?: string | null;
+  roll_d20?: number | null;
+  stat_used?: string | null;
+  stat_bonus?: number | null;
+  total_roll?: number | null;
+  difficulty?: number | null;
+  outcome?: 'critical' | 'success' | 'complication' | string | null;
+  resolution_narrative?: string | null;
+  state_deltas?: RPGStateDeltas | null;
+  ai_provider: string;
+  played_at?: string | null;
+  created_at: string;
+}
+
+export interface RPGChapterInfo {
+  number: number;
+  title: string;
+  region: string;
+  boss: string;
+  scenes_total: number;
+  status: 'completed' | 'current' | 'upcoming';
+}
+
+export interface RPGStateResponse {
+  campaign: RPGCampaign;
+  profile: GamificationProfile;
+  level: LevelProgress;
+  today_turn: RPGTurn;
+  chapters: RPGChapterInfo[];
+  chronicle: RPGTurn[];
 }
